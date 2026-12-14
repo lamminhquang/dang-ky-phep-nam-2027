@@ -1,0 +1,621 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Đăng ký phép – Điều dưỡng</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script>
+/* ======================= CẤU HÌNH =======================
+   Dán địa chỉ Web app của Google Apps Script vào giữa hai dấu "".
+   Để trống = CHẾ ĐỘ THỬ (dữ liệu chỉ lưu trên máy đang mở).        */
+const API_URL = "";
+const SUBTITLE = "Điều dưỡng · Khoa U Gan";
+/* ======================================================== */
+</script>
+<style>
+:root{
+  --bg:#f6f7f5; --card:#fff; --ink:#1d2421; --mute:#68736e; --line:#e3e7e4;
+  --acc:#0f766e; --acc2:#e6f4f1; --warn:#fff4d6; --warnInk:#8a5a00;
+  --full:#fde4e4; --fullInk:#b42323; --lock:#eceeed; --hol:#c2410c; --r:12px;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font-family:"Be Vietnam Pro",system-ui,sans-serif;font-size:15px;line-height:1.45}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+.wrap{max-width:1180px;margin:0 auto;padding:16px 14px 110px}
+header{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:10px;margin-bottom:14px}
+h1{font-size:22px;margin:0;letter-spacing:-.01em}
+.sub{color:var(--mute);font-size:13.5px}
+.hbtns{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.tabs{display:flex;gap:4px;background:#e9ecea;padding:3px;border-radius:10px}
+.tabs button{border:0;background:transparent;padding:7px 14px;border-radius:8px;font-weight:500;color:var(--mute)}
+.tabs button.on{background:#fff;color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:14px}
+.me{display:grid;grid-template-columns:1fr auto;gap:12px;align-items:center;margin-bottom:12px}
+.me label{font-size:12.5px;color:var(--mute);display:block;margin-bottom:3px}
+.me input,.me select{width:100%;max-width:340px;padding:9px 11px;border:1px solid var(--line);border-radius:9px;background:#fff}
+.quota{text-align:right}
+.quota b{font-size:24px;color:var(--acc)}
+.bar{height:6px;background:#e9ecea;border-radius:9px;overflow:hidden;margin-top:5px;width:160px;margin-left:auto}
+.bar i{display:block;height:100%;background:var(--acc)}
+.note{padding:10px 12px;border-radius:10px;font-size:13.5px;margin-bottom:12px;background:var(--warn);color:var(--warnInk)}
+.note.info{background:var(--acc2);color:#0b524c}
+.note.err{background:var(--full);color:var(--fullInk)}
+.tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin:4px 0 12px}
+.months{display:flex;gap:4px;overflow-x:auto;padding-bottom:2px;scrollbar-width:none}
+.months button{border:1px solid var(--line);background:#fff;border-radius:8px;padding:5px 10px;font-size:13px;white-space:nowrap}
+.btn{border:1px solid var(--line);background:#fff;border-radius:9px;padding:8px 13px;font-weight:500}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn.dan{color:var(--fullInk);border-color:#f2c4c4}
+.btn.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.btn.xl{background:#1d6f42;border-color:#1d6f42;color:#fff}
+.legend{display:flex;flex-wrap:wrap;gap:12px;font-size:12.5px;color:var(--mute);margin-bottom:12px}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.sw{width:14px;height:14px;border-radius:4px;border:1px solid var(--line);display:inline-block}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px}
+.month h3{margin:0 0 8px;font-size:15px;display:flex;justify-content:space-between}
+.month h3 small{color:var(--mute);font-weight:400;font-size:12px}
+.wd,.days{display:grid;grid-template-columns:repeat(7,1fr);gap:3px}
+.wd div{font-size:11px;color:var(--mute);text-align:center;padding-bottom:2px}
+.wd div:last-child{color:var(--fullInk)}
+.d{position:relative;aspect-ratio:1/1;border:1px solid transparent;border-radius:8px;background:#fafbfa;padding:3px 0 0;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;font-size:13px;min-width:0}
+.d:hover{border-color:#cfd6d2}
+.d.sun .n{color:var(--fullInk)}
+.d .n{font-weight:500;line-height:1.1}
+.d .c{font-size:10px;margin-top:auto;margin-bottom:3px;color:var(--mute);font-weight:600}
+.d.part{background:var(--warn)} .d.part .c{color:var(--warnInk)}
+.d.full{background:var(--full)} .d.full .c{color:var(--fullInk)}
+.d.lock{background:repeating-linear-gradient(45deg,var(--lock),var(--lock) 4px,#f6f7f6 4px,#f6f7f6 8px);color:#9aa39f}
+.d.mine{background:var(--acc);color:#fff} .d.mine .c,.d.mine.sun .n{color:#fff}
+.d.hol::after{content:"";position:absolute;top:4px;right:4px;width:6px;height:6px;border-radius:50%;background:var(--hol)}
+.d.sel{outline:2.5px solid var(--ink);outline-offset:-2px}
+.d.blank{background:transparent;pointer-events:none}
+.ov{position:fixed;inset:0;background:rgba(20,26,23,.35);display:none;align-items:flex-end;justify-content:center;z-index:20}
+.ov.show{display:flex}
+.sheet{background:#fff;width:100%;max-width:480px;border-radius:16px 16px 0 0;padding:18px 18px 22px;max-height:86vh;overflow:auto}
+@media(min-width:700px){.ov{align-items:center}.sheet{border-radius:16px}}
+.sheet h2{margin:0;font-size:18px}
+.sheet .x{float:right;border:0;background:#f0f2f1;border-radius:50%;width:30px;height:30px;font-size:16px}
+.pill{display:inline-block;font-size:12px;padding:2px 9px;border-radius:20px;background:#f0f2f1;color:var(--mute);margin:6px 6px 0 0}
+.pill.hol{background:#ffedd5;color:var(--hol)}
+.pill.full{background:var(--full);color:var(--fullInk)}
+.ppl{list-style:none;padding:0;margin:14px 0}
+.ppl li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid var(--line)}
+.ppl li .nm{font-weight:500}
+.ppl li .nt{font-size:12.5px;color:var(--mute)}
+.ppl .empty{color:var(--mute);font-size:13.5px}
+.lnk{border:0;background:none;color:var(--fullInk);font-size:13px;padding:4px}
+.field{margin:10px 0}
+.field label{display:block;font-size:12.5px;color:var(--mute);margin-bottom:3px}
+.field input,.field select{width:100%;padding:9px 11px;border:1px solid var(--line);border-radius:9px}
+.reason{font-size:13.5px;color:var(--fullInk);margin:8px 0}
+.mbar{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);padding:12px 16px;display:none;justify-content:center;gap:10px;align-items:center;z-index:10;box-shadow:0 -4px 14px rgba(0,0,0,.05)}
+.mbar.show{display:flex}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12.5px;color:var(--mute);font-weight:600}
+.chips span{display:inline-block;background:var(--acc2);color:#0b524c;border-radius:6px;padding:1px 6px;margin:2px 3px 2px 0;font-size:12.5px}
+.sec{margin-bottom:16px}
+.sec h3{margin:0 0 8px;font-size:16px}
+.toast{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;border-radius:10px;font-size:14px;opacity:0;transition:.2s;pointer-events:none;z-index:40;max-width:90vw;text-align:center}
+.toast.show{opacity:1}
+.muted{color:var(--mute)}
+.busy{opacity:.6;pointer-events:none}
+@media(max-width:520px){.grid{grid-template-columns:1fr}.me{grid-template-columns:1fr}.quota{text-align:left}.bar{margin-left:0}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1 id="title">Đăng ký phép</h1>
+      <div class="sub" id="subtitle"></div>
+    </div>
+    <div class="hbtns">
+      <button class="btn xl" id="xlBtn">⬇ Xuất Excel</button>
+      <div class="tabs" id="tabs">
+        <button data-v="cal" class="on">Lịch</button>
+        <button data-v="list">Danh sách</button>
+      </div>
+    </div>
+  </header>
+
+  <div id="status"></div>
+
+  <div class="card me">
+    <div>
+      <label for="myName">Bạn là ai?</label>
+      <div id="nameBox"></div>
+    </div>
+    <div class="quota">
+      <div class="sub">Đã đăng ký</div>
+      <div><b id="used">0</b> <span class="muted">/ <span id="quota">18</span> ngày</span></div>
+      <div class="bar"><i id="usedBar" style="width:0"></i></div>
+    </div>
+  </div>
+
+  <section id="vCal">
+    <div class="tools">
+      <div class="months" id="monthJump"></div>
+      <div class="hbtns">
+        <button class="btn" id="refreshBtn" title="Tải lại dữ liệu mới nhất">↻ Cập nhật</button>
+        <button class="btn" id="multiBtn">Chọn nhiều ngày</button>
+      </div>
+    </div>
+    <div class="legend">
+      <span><i class="sw" style="background:#fafbfa"></i>Chưa ai nghỉ</span>
+      <span><i class="sw" style="background:var(--warn)"></i>Có người nghỉ, còn chỗ</span>
+      <span><i class="sw" style="background:var(--full)"></i>Đủ người</span>
+      <span><i class="sw" style="background:var(--acc)"></i>Ngày bạn nghỉ</span>
+      <span><i class="sw" style="background:repeating-linear-gradient(45deg,#eceeed,#eceeed 3px,#f6f7f6 3px,#f6f7f6 6px)"></i>Không nhận phép</span>
+      <span><i class="sw" style="border-radius:50%;width:8px;height:8px;background:var(--hol);border:0"></i>Ngày lễ</span>
+      <span class="muted" id="maxNote"></span>
+    </div>
+    <div class="grid" id="cal"></div>
+  </section>
+
+  <section id="vList" hidden>
+    <div class="tools">
+      <div class="sub" id="listSum"></div>
+      <button class="btn" id="adminBtn">Quản lý</button>
+    </div>
+    <div class="card sec">
+      <h3>Theo người</h3>
+      <table><thead><tr><th>Họ tên</th><th>Số ngày</th><th>Các ngày nghỉ</th></tr></thead><tbody id="byPerson"></tbody></table>
+    </div>
+    <div class="card sec">
+      <h3>Theo ngày</h3>
+      <table><thead><tr><th>Ngày</th><th>Người nghỉ</th></tr></thead><tbody id="byDay"></tbody></table>
+    </div>
+  </section>
+</div>
+
+<div class="ov" id="ov"><div class="sheet" id="sheet"></div></div>
+<div class="mbar" id="mbar">
+  <span id="mCount">Đã chọn 0 ngày</span>
+  <button class="btn" id="mCancel">Bỏ chọn</button>
+  <button class="btn pri" id="mGo">Đăng ký</button>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const WD = ["Chủ nhật","Thứ Hai","Thứ Ba","Thứ Tư","Thứ Năm","Thứ Sáu","Thứ Bảy"];
+const DEMO = !API_URL;
+
+let S = { settings: { year: 2027, maxPerDay: 2, quota: 18, title: "ĐĂNG KÝ PHÉP 2027" }, staff: [], holidays: {}, leaves: [] };
+let byDate = {}, loaded = false, loadErr = "", busy = false;
+let multi = false, sel = new Set(), openDate = null, view = "cal", adminPin = "";
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+const pad = n => String(n).padStart(2, "0");
+const Y = () => S.settings.year;
+const key = (m, d) => `${Y()}-${pad(m + 1)}-${pad(d)}`;
+const parts = k => k.split("-").map(Number);
+const wdOf = k => { const [y, m, d] = parts(k); return new Date(y, m - 1, d).getDay(); };
+const fmt = k => { const [, m, d] = k.split("-"); return `${d}/${m}`; };
+const fmtLong = k => { const [y, m, d] = k.split("-"); return `${WD[wdOf(k)]}, ${d}/${m}/${y}`; };
+const norm = s => String(s || "").normalize("NFC").replace(/\s+/g, " ").trim().toLowerCase();
+
+function lsGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
+function lsSet(k, v) { try { localStorage.setItem(k, v); } catch {} }
+function toast(msg, ms = 2800) { const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), ms); }
+
+let TOKEN = lsGet("np-token");
+if (!TOKEN) { TOKEN = (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36)).replace(/-/g, ""); lsSet("np-token", TOKEN); }
+try { adminPin = sessionStorage.getItem("np-pin") || ""; } catch {}
+
+/* ================= API ================= */
+async function api(action, body = {}) {
+  if (DEMO) return demoApi(action, body);
+  let r;
+  if (action === "list") r = await fetch(`${API_URL}?token=${encodeURIComponent(TOKEN)}&t=${Date.now()}`);
+  else r = await fetch(API_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ action, token: TOKEN, ...body }) });
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  return r.json();
+}
+
+/* Chế độ thử: mô phỏng máy chủ bằng bộ nhớ trình duyệt */
+function demoApi(action, body) {
+  let st; try { st = JSON.parse(lsGet("np-demo") || "null"); } catch {}
+  st ||= { leaves: [] };
+  const settings = { year: 2027, maxPerDay: 2, quota: 18, title: "ĐĂNG KÝ PHÉP 2027" };
+  const holidays = { "2027-01-01": { label: "Tết Dương lịch" }, "2027-04-30": { label: "Giải phóng miền Nam" }, "2027-05-01": { label: "Quốc tế Lao động" }, "2027-09-02": { label: "Quốc khánh" } };
+  const data = () => ({ settings, staff: [], holidays, leaves: st.leaves.map(l => ({ ...l, token: undefined, mine: l.token === TOKEN })) });
+  const save = () => lsSet("np-demo", JSON.stringify(st));
+  if (action === "add") {
+    const name = String(body.name || "").trim(); const results = [];
+    for (const d of [...body.dates].sort()) {
+      const cnt = st.leaves.filter(l => l.date === d).length, used = st.leaves.filter(l => norm(l.name) === norm(name)).length;
+      let reason = "";
+      if (st.leaves.some(l => l.date === d && norm(l.name) === norm(name))) reason = "Bạn đã đăng ký ngày này";
+      else if (holidays[d]?.locked) reason = "Ngày không nhận phép";
+      else if (cnt >= settings.maxPerDay) reason = `Đã đủ ${settings.maxPerDay} người`;
+      else if (used >= settings.quota) reason = `Đã hết ${settings.quota} ngày phép`;
+      if (reason) { results.push({ date: d, ok: false, reason }); continue; }
+      st.leaves.push({ id: Math.random().toString(36).slice(2, 10), date: d, name, note: body.note || "", createdAt: (d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`)(new Date()), token: TOKEN });
+      results.push({ date: d, ok: true });
+    }
+    save(); const ok = results.some(r => r.ok);
+    return { ok, results, error: ok ? "" : results[0]?.reason, data: data() };
+  }
+  if (action === "remove") {
+    const l = st.leaves.find(x => x.id === body.id);
+    if (!l) return { ok: false, error: "Không tìm thấy đăng ký.", data: data() };
+    if (l.token !== TOKEN && body.pin !== "1234") return { ok: false, error: "Chỉ hủy được trên máy đã đăng ký, hoặc nhờ người quản lý.", data: data() };
+    st.leaves = st.leaves.filter(x => x !== l); save(); return { ok: true, data: data() };
+  }
+  if (action === "checkPin") return { ok: body.pin === "1234", data: data() };
+  return { ok: true, data: data() };
+}
+
+async function load(quiet) {
+  try {
+    const res = await api("list");
+    if (!res.ok) throw new Error(res.error || "Lỗi máy chủ");
+    S = res.data; loadErr = "";
+  } catch (e) {
+    loadErr = "Không tải được dữ liệu. Kiểm tra mạng rồi bấm ↻ Cập nhật." + (DEMO ? "" : ` (${e.message})`);
+  }
+  loaded = true; render();
+  if (!quiet && loadErr) toast(loadErr);
+}
+
+async function act(action, body) {
+  if (busy) return null;
+  busy = true; document.body.classList.add("busy");
+  try {
+    const res = await api(action, body);
+    if (res.data) S = res.data;
+    return res;
+  } catch (e) {
+    toast("Không gửi được, kiểm tra mạng và thử lại.");
+    return null;
+  } finally {
+    busy = false; document.body.classList.remove("busy"); render();
+  }
+}
+
+/* ================= helpers ================= */
+function myName() { const el = $("myName"); return el ? el.value.trim() : ""; }
+function myLeaves() { const n = norm(myName()); return n ? S.leaves.filter(l => norm(l.name) === n) : []; }
+function myDays() { const o = {}; myLeaves().forEach(l => o[l.date] = l); return o; }
+function hol(k) { return S.holidays[k] || {}; }
+function rebuild() {
+  byDate = {};
+  for (const l of S.leaves) (byDate[l.date] ||= []).push(l);
+  for (const k in byDate) byDate[k].sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+}
+function whyNot(k) {
+  if (hol(k).locked) return "Ngày này không nhận đăng ký phép.";
+  const n = (byDate[k] || []).length;
+  if (n >= S.settings.maxPerDay) return `Ngày này đã đủ ${S.settings.maxPerDay} người nghỉ.`;
+  if (!myName()) return "Chọn / nhập họ tên của bạn ở trên trước khi đăng ký.";
+  if (myLeaves().length + sel.size >= S.settings.quota && !sel.has(k)) return `Bạn đã dùng hết ${S.settings.quota} ngày phép.`;
+  return "";
+}
+
+/* ================= render ================= */
+function renderName() {
+  const box = $("nameBox"), cur = myName() || lsGet("np-name") || "";
+  const want = S.staff.length ? "select" : "input";
+  if (box.dataset.kind === want && (want === "input" || box.dataset.n === String(S.staff.length))) return;
+  box.dataset.kind = want; box.dataset.n = S.staff.length;
+  if (want === "select") {
+    box.innerHTML = `<select id="myName"><option value="">— Chọn tên của bạn —</option>${S.staff.map(n => `<option>${esc(n)}</option>`).join("")}</select>`;
+    const hit = S.staff.find(n => norm(n) === norm(cur)); if (hit) $("myName").value = hit;
+  } else {
+    box.innerHTML = `<input id="myName" placeholder="Nhập họ tên, VD: Nguyễn Thị Lan" maxlength="60" autocomplete="name">`;
+    $("myName").value = cur;
+  }
+  $("myName").addEventListener(want === "select" ? "change" : "input", () => { lsSet("np-name", myName()); render(); });
+}
+
+function renderCal() {
+  const mine = myDays(), max = S.settings.maxPerDay;
+  let html = "", jump = "";
+  for (let m = 0; m < 12; m++) {
+    const first = (new Date(Y(), m, 1).getDay() + 6) % 7, dim = new Date(Y(), m + 1, 0).getDate();
+    let cnt = 0, cells = "";
+    for (let i = 0; i < first; i++) cells += `<div class="d blank"></div>`;
+    for (let d = 1; d <= dim; d++) {
+      const k = key(m, d), list = byDate[k] || [], n = list.length, h = hol(k);
+      cnt += n;
+      const cls = ["d"];
+      if (wdOf(k) === 0) cls.push("sun");
+      if (h.locked) cls.push("lock"); else if (n >= max) cls.push("full"); else if (n > 0) cls.push("part");
+      if (mine[k]) cls.push("mine");
+      if (h.label) cls.push("hol");
+      if (sel.has(k)) cls.push("sel");
+      const title = `${fmtLong(k)}${h.label ? " · " + h.label : ""} · ${n}/${max} người nghỉ${n ? ": " + list.map(p => p.name).join(", ") : ""}`;
+      cells += `<button class="${cls.join(" ")}" data-k="${k}" title="${esc(title)}"><span class="n">${d}</span><span class="c">${n ? n + "/" + max : ""}</span></button>`;
+    }
+    html += `<div class="card month" id="m${m}"><h3>Tháng ${m + 1}<small>${cnt ? cnt + " lượt nghỉ" : ""}</small></h3>
+      <div class="wd"><div>T2</div><div>T3</div><div>T4</div><div>T5</div><div>T6</div><div>T7</div><div>CN</div></div>
+      <div class="days">${cells}</div></div>`;
+    jump += `<button data-m="${m}">T${m + 1}</button>`;
+  }
+  $("cal").innerHTML = html;
+  $("monthJump").innerHTML = jump;
+  $("maxNote").textContent = `· Tối đa ${max} người/ngày`;
+}
+
+function renderList() {
+  const people = {};
+  S.leaves.forEach(l => { const k = norm(l.name); (people[k] ||= { name: l.name, days: [] }).days.push(l.date); });
+  const arr = Object.values(people).sort((a, b) => a.name.localeCompare(b.name, "vi"));
+  $("byPerson").innerHTML = arr.length ? arr.map(p => { p.days.sort(); return `<tr><td>${esc(p.name)}</td><td>${p.days.length}</td><td class="chips">${p.days.map(k => `<span>${fmt(k)}</span>`).join("")}</td></tr>`; }).join("")
+    : `<tr><td colspan="3" class="muted">Chưa có ai đăng ký.</td></tr>`;
+  const ks = Object.keys(byDate).sort();
+  $("byDay").innerHTML = ks.length ? ks.map(k => `<tr><td style="white-space:nowrap">${esc(fmtLong(k))}${hol(k).label ? `<br><span class="muted" style="font-size:12px">${esc(hol(k).label)}</span>` : ""}</td>
+      <td>${byDate[k].map(p => esc(p.name) + (p.note ? ` <span class="muted">(${esc(p.note)})</span>` : "")).join("<br>")}</td></tr>`).join("")
+    : `<tr><td colspan="2" class="muted">Chưa có ngày nào được đăng ký.</td></tr>`;
+  $("listSum").textContent = `${arr.length} người · ${S.leaves.length} ngày phép đã đăng ký`;
+  $("adminBtn").textContent = adminPin ? "Đang ở chế độ quản lý ✓" : "Quản lý";
+}
+
+function renderSheet() {
+  if (!openDate) { $("ov").classList.remove("show"); return; }
+  const k = openDate, list = byDate[k] || [], h = hol(k), mineL = myDays()[k];
+  const reason = mineL ? "" : whyNot(k);
+  let s = `<button class="x" id="shX" aria-label="Đóng">✕</button><h2>${esc(fmtLong(k))}</h2>`;
+  if (h.label) s += `<span class="pill hol">${esc(h.label)}</span>`;
+  s += `<span class="pill ${list.length >= S.settings.maxPerDay ? "full" : ""}">${list.length}/${S.settings.maxPerDay} người nghỉ</span>`;
+  if (h.locked) s += `<span class="pill">Không nhận phép</span>`;
+  s += `<ul class="ppl">${list.length ? list.map(p => `<li><div><div class="nm">${esc(p.name)}${p.mine ? ' <span class="muted">(máy này)</span>' : ""}</div>${p.note ? `<div class="nt">${esc(p.note)}</div>` : ""}</div>
+      ${(p.mine || adminPin) ? `<button class="lnk" data-rm="${esc(p.id)}">${p.mine ? "Hủy" : "Xóa"}</button>` : ""}</li>`).join("") : `<li class="empty">Chưa có ai đăng ký nghỉ ngày này.</li>`}</ul>`;
+  if (mineL) {
+    s += mineL.mine ? `<button class="btn dan" data-rm="${esc(mineL.id)}" style="width:100%">Hủy đăng ký ngày này</button>`
+      : `<div class="reason">Bạn đã đăng ký ngày này từ một máy khác. Muốn hủy thì mở trang trên máy đó, hoặc nhờ người quản lý.</div>`;
+  } else if (!reason) {
+    s += `<div class="field"><label for="shNote">Ghi chú (không bắt buộc)</label>
+      <select id="shNote"><option value="">Phép năm</option><option>Việc riêng</option><option>Nghỉ bù</option><option>Hiếu / hỷ</option><option>Khác</option></select></div>
+      <button class="btn pri" id="shReg" style="width:100%">Đăng ký nghỉ ngày này</button>`;
+  } else s += `<div class="reason">${esc(reason)}</div>`;
+  $("sheet").innerHTML = s;
+  $("ov").classList.add("show");
+}
+
+function renderStatus() {
+  let s = "";
+  if (DEMO) s += `<div class="note info"><b>Chế độ thử:</b> dữ liệu chỉ lưu trên máy này. Khi nối với Google Sheet (xem hướng dẫn) thì mọi người mới thấy chung.</div>`;
+  if (!loaded) s += `<div class="note info">Đang tải dữ liệu…</div>`;
+  if (loadErr) s += `<div class="note err">${esc(loadErr)}</div>`;
+  $("status").innerHTML = s;
+}
+
+function render() {
+  rebuild();
+  document.title = S.settings.title || "Đăng ký phép";
+  $("title").textContent = S.settings.title || "Đăng ký phép";
+  $("subtitle").textContent = `${SUBTITLE} · 01/01/${Y()} – 31/12/${Y()}`;
+  renderStatus(); renderName();
+  const u = myLeaves().length;
+  $("used").textContent = u; $("quota").textContent = S.settings.quota;
+  $("usedBar").style.width = Math.min(100, u / S.settings.quota * 100) + "%";
+  if (view === "cal") renderCal(); else renderList();
+  renderSheet();
+  $("mbar").classList.toggle("show", multi);
+  $("mCount").textContent = `Đã chọn ${sel.size} ngày`;
+  $("mGo").disabled = !sel.size;
+  $("multiBtn").classList.toggle("on", multi);
+  $("multiBtn").textContent = multi ? "Đang chọn nhiều ngày" : "Chọn nhiều ngày";
+}
+
+/* ================= actions ================= */
+async function register(dates, note) {
+  const name = myName();
+  if (!name) { toast("Chọn / nhập họ tên của bạn trước."); $("myName")?.focus(); return; }
+  const res = await act("add", { name, dates, note });
+  if (!res) return;
+  const okN = (res.results || []).filter(r => r.ok).length, bad = (res.results || []).filter(r => !r.ok);
+  if (!res.ok) { toast(res.error || "Không đăng ký được."); return; }
+  let msg = okN === 1 ? `Đã đăng ký nghỉ ${fmt(dates.find(d => res.results.find(r => r.date === d && r.ok)) || dates[0])}` : `Đã đăng ký ${okN} ngày`;
+  if (bad.length) msg += ` · ${bad.length} ngày không được: ` + bad.slice(0, 3).map(b => `${fmt(b.date)} (${b.reason})`).join(", ");
+  toast(msg, bad.length ? 5000 : 2800);
+}
+async function remove(id) {
+  const res = await act("remove", { id, pin: adminPin });
+  if (res) toast(res.ok ? "Đã hủy đăng ký" : (res.error || "Không hủy được"));
+}
+
+$("cal").addEventListener("click", e => {
+  const b = e.target.closest("button[data-k]"); if (!b) return;
+  const k = b.dataset.k;
+  if (multi) {
+    if (sel.has(k)) sel.delete(k);
+    else if (myDays()[k]) toast("Bạn đã đăng ký ngày này rồi.");
+    else { const r = whyNot(k); if (r) toast(r); else sel.add(k); }
+    render(); return;
+  }
+  openDate = k; render();
+});
+$("monthJump").addEventListener("click", e => { const b = e.target.closest("button[data-m]"); if (b) $("m" + b.dataset.m).scrollIntoView({ behavior: "smooth", block: "start" }); });
+$("multiBtn").onclick = () => { multi = !multi; sel.clear(); render(); };
+$("mCancel").onclick = () => { multi = false; sel.clear(); render(); };
+$("mGo").onclick = async () => { const ks = [...sel].sort(); multi = false; sel.clear(); render(); await register(ks, ""); };
+$("refreshBtn").onclick = () => load();
+
+$("ov").addEventListener("click", async e => {
+  if (e.target.id === "ov" || e.target.id === "shX") { openDate = null; render(); return; }
+  const k = openDate; if (!k) return;
+  if (e.target.id === "shReg") { const note = $("shNote").value; openDate = null; await register([k], note); }
+  else if (e.target.dataset.rm) { const id = e.target.dataset.rm; if (e.target.classList.contains("dan")) openDate = null; await remove(id); }
+  else if (e.target.id === "pinGo") {
+    const pin = $("pinIn").value.trim(); const res = await act("checkPin", { pin });
+    if (res?.ok) { adminPin = pin; try { sessionStorage.setItem("np-pin", pin); } catch {} closePin(); toast("Đã vào chế độ quản lý — có thể xóa đăng ký của bất kỳ ai."); }
+    else if (res) toast("Sai mã quản lý.");
+  }
+});
+document.addEventListener("keydown", e => { if (e.key === "Escape" && openDate) { openDate = null; render(); } });
+
+function closePin() { openDate = null; $("ov").classList.remove("show"); render(); }
+$("adminBtn").onclick = () => {
+  if (adminPin) { adminPin = ""; try { sessionStorage.removeItem("np-pin"); } catch {} toast("Đã thoát chế độ quản lý."); render(); return; }
+  openDate = "__pin";
+  $("sheet").innerHTML = `<button class="x" id="shX">✕</button><h2>Chế độ quản lý</h2>
+    <p class="sub">Nhập mã quản lý (đặt trong Google Sheet, trang “CaiDat”) để xóa được đăng ký của bất kỳ ai.${DEMO ? " Chế độ thử: mã là 1234." : ""}</p>
+    <div class="field"><input id="pinIn" type="password" inputmode="numeric" placeholder="Mã quản lý"></div>
+    <button class="btn pri" id="pinGo" style="width:100%">Xác nhận</button>`;
+  $("ov").classList.add("show"); $("pinIn").focus();
+};
+const _renderSheet = renderSheet;
+renderSheet = function () { if (openDate === "__pin") return; _renderSheet(); };
+
+$("tabs").addEventListener("click", e => {
+  const b = e.target.closest("button[data-v]"); if (!b) return;
+  view = b.dataset.v;
+  [...$("tabs").children].forEach(x => x.classList.toggle("on", x === b));
+  $("vCal").hidden = view !== "cal"; $("vList").hidden = view !== "list";
+  render();
+});
+
+/* ================= Xuất Excel (bố cục giống file mẫu) ================= */
+function loadScript(src) { return new Promise((ok, no) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = no; document.head.appendChild(s); }); }
+
+$("xlBtn").onclick = async () => {
+  const btn = $("xlBtn"); btn.disabled = true; btn.textContent = "Đang tạo file…";
+  try {
+    if (!window.ExcelJS) await loadScript("https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js");
+    await load(true);
+    const buf = await buildWorkbook();
+    const blob = new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    const d = new Date();
+    a.download = `Dang_ky_phep_${Y()}_${pad(d.getDate())}-${pad(d.getMonth() + 1)}.xlsx`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    toast("Đã tải file Excel.");
+  } catch (e) {
+    toast("Không tạo được file Excel (cần có mạng để tải thư viện).");
+  } finally { btn.disabled = false; btn.textContent = "⬇ Xuất Excel"; }
+};
+
+async function buildWorkbook() {
+  const year = Y(), max = S.settings.maxPerDay;
+  const wb = new ExcelJS.Workbook();
+  wb.creator = "Đăng ký phép";
+  const TNR = "Times New Roman";
+  const thin = { style: "thin", color: { argb: "FF000000" } };
+  const box = { top: thin, left: thin, bottom: thin, right: thin };
+  const utc = k => { const [y, m, d] = parts(k); return new Date(Date.UTC(y, m - 1, d)); };
+
+  /* --- Sheet 1: lịch đăng ký như mẫu --- */
+  const ws = wb.addWorksheet(`Đăng ký phép ${year}`, {
+    views: [{ state: "frozen", ySplit: 2 }],
+    pageSetup: { orientation: "landscape", paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: "1:2",
+      margins: { left: 0.3, right: 0.3, top: 0.4, bottom: 0.4, header: 0.2, footer: 0.2 } }
+  });
+  ws.columns = Array.from({ length: 14 }, () => ({ width: 16 }));
+  ws.mergeCells(1, 1, 1, 14);
+  const t = ws.getCell(1, 1);
+  t.value = S.settings.title || `ĐĂNG KÝ PHÉP ${year}`;
+  t.font = { name: TNR, size: 18, bold: true };
+  t.alignment = { horizontal: "center", vertical: "middle" };
+  ws.getRow(1).height = 28;
+
+  const heads = ["THỨ 2", "THỨ 3", "THỨ 4", "THỨ 5", "THỨ 6", "THỨ 7", "CN"];
+  heads.concat(heads).forEach((h, i) => {
+    const c = ws.getCell(2, i + 1);
+    c.value = h;
+    c.font = { name: TNR, size: 12, bold: true, color: { argb: "FFFFFFFF" } };
+    c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF800080" } };
+    c.alignment = { horizontal: "center", vertical: "middle" };
+    c.border = box;
+  });
+
+  // Bắt đầu từ Thứ 2 của tuần chứa 01/01
+  const jan1 = new Date(year, 0, 1);
+  const start = new Date(year, 0, 1 - ((jan1.getDay() + 6) % 7));
+  let row = 3;
+  for (let cur = new Date(start); cur.getFullYear() <= year; ) {
+    const blockDays = [];
+    for (let i = 0; i < 14; i++) { const d = new Date(cur); d.setDate(cur.getDate() + i); blockDays.push(d); }
+    cur.setDate(cur.getDate() + 14);
+    if (blockDays.every(d => d.getFullYear() !== year)) break;
+    const keys = blockDays.map(d => d.getFullYear() === year ? `${year}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` : null);
+    const nRows = Math.max(max, ...keys.map(k => (k && byDate[k] ? byDate[k].length : 0)));
+
+    // dòng ngày (nền vàng)
+    keys.forEach((k, i) => {
+      const c = ws.getCell(row, i + 1);
+      if (k) { c.value = utc(k); c.numFmt = "dd/mm"; }
+      const h = k ? hol(k) : {};
+      const red = (i % 7 === 6) || !!h.label;
+      c.font = { name: TNR, size: 12, bold: true, color: { argb: red ? "FFC00000" : "FF000000" } };
+      c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: h.locked ? "FFBFBFBF" : "FFFFFF00" } };
+      c.alignment = { horizontal: "center", vertical: "middle" };
+      c.border = { top: thin, left: thin, right: thin, bottom: { style: "hair", color: { argb: "FF7F7F7F" } } };
+      if (h.label || h.locked) c.note = (h.label || "") + (h.locked ? (h.label ? " – " : "") + "Không nhận phép" : "");
+    });
+    row++;
+    // các dòng tên
+    for (let r = 0; r < nRows; r++) {
+      keys.forEach((k, i) => {
+        const c = ws.getCell(row, i + 1);
+        const p = k && byDate[k] ? byDate[k][r] : null;
+        if (p) { c.value = p.name; if (p.note) c.note = p.note; }
+        c.font = { name: TNR, size: 11 };
+        c.alignment = { horizontal: "center", vertical: "middle", shrinkToFit: true };
+        c.border = { left: thin, right: thin, top: { style: "hair", color: { argb: "FFBFBFBF" } }, bottom: r === nRows - 1 ? thin : { style: "hair", color: { argb: "FFBFBFBF" } } };
+        if (!k) c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF2F2F2" } };
+      });
+      ws.getRow(row).height = 18;
+      row++;
+    }
+  }
+
+  /* --- Sheet 2: danh sách theo ngày --- */
+  const head = (sh, cols) => {
+    sh.columns = cols;
+    const r = sh.getRow(1);
+    r.eachCell(c => { c.font = { name: TNR, bold: true, color: { argb: "FFFFFFFF" } }; c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF800080" } }; c.alignment = { horizontal: "center", vertical: "middle" }; c.border = box; });
+    r.height = 20;
+    sh.views = [{ state: "frozen", ySplit: 1 }];
+  };
+  const body = (sh) => sh.eachRow((r, i) => { if (i > 1) r.eachCell({ includeEmpty: true }, c => { c.font = { name: TNR, size: 12 }; c.border = box; c.alignment = { vertical: "middle", wrapText: true, horizontal: c.alignment?.horizontal }; }); });
+
+  const ws2 = wb.addWorksheet("Danh sách");
+  head(ws2, [
+    { header: "STT", key: "stt", width: 6 }, { header: "Ngày", key: "ngay", width: 12 }, { header: "Thứ", key: "thu", width: 11 },
+    { header: "Họ tên", key: "ten", width: 28 }, { header: "Ghi chú", key: "gc", width: 18 }, { header: "Thời gian đăng ký", key: "tg", width: 19 }
+  ]);
+  let i = 0;
+  Object.keys(byDate).sort().forEach(k => byDate[k].forEach(p => ws2.addRow({ stt: ++i, ngay: utc(k), thu: WD[wdOf(k)], ten: p.name, gc: p.note || "Phép năm", tg: p.createdAt })));
+  ws2.getColumn("ngay").numFmt = "dd/mm/yyyy";
+  body(ws2);
+  ws2.getColumn("stt").alignment = { horizontal: "center" };
+  ws2.getColumn("ngay").alignment = { horizontal: "center" };
+
+  /* --- Sheet 3: tổng hợp theo người --- */
+  const ws3 = wb.addWorksheet("Tổng hợp");
+  head(ws3, [
+    { header: "STT", key: "stt", width: 6 }, { header: "Họ tên", key: "ten", width: 28 },
+    { header: "Số ngày đã đăng ký", key: "sn", width: 12 }, { header: "Còn lại", key: "cl", width: 9 }, { header: "Các ngày nghỉ", key: "cn", width: 70 }
+  ]);
+  ws3.getRow(1).getCell(3).alignment = { horizontal: "center", vertical: "middle", wrapText: true };
+  ws3.getRow(1).height = 32;
+  const people = {};
+  S.leaves.forEach(l => { const k = norm(l.name); (people[k] ||= { name: l.name, days: [] }).days.push(l.date); });
+  S.staff.forEach(n => { people[norm(n)] ||= { name: n, days: [] }; });
+  Object.values(people).sort((a, b) => a.name.localeCompare(b.name, "vi")).forEach((p, j) => {
+    p.days.sort();
+    ws3.addRow({ stt: j + 1, ten: p.name, sn: p.days.length, cl: Math.max(0, S.settings.quota - p.days.length), cn: p.days.map(fmt).join(", ") });
+  });
+  body(ws3);
+  ["stt", "sn", "cl"].forEach(c => ws3.getColumn(c).alignment = { horizontal: "center", vertical: "middle" });
+
+  return wb.xlsx.writeBuffer();
+}
+
+/* ================= start ================= */
+render();
+load();
+setInterval(() => { if (!busy && !openDate && document.visibilityState === "visible") load(true); }, 30000);
+</script>
+</body>
+</html>
