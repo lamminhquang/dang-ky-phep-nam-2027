@@ -35,7 +35,16 @@ h1{font-size:22px;margin:0;letter-spacing:-.01em}
 .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:14px}
 .me{display:grid;grid-template-columns:1fr auto;gap:12px;align-items:center;margin-bottom:12px}
 .me label{font-size:12.5px;color:var(--mute);display:block;margin-bottom:3px}
-.me input,.me select{width:100%;max-width:340px;padding:9px 11px;border:1px solid var(--line);border-radius:9px;background:#fff}
+ .me input,.me select{width:100%;max-width:340px;padding:9px 11px;border:1px solid var(--line);border-radius:9px;background:#fff}
+ .auth-panel{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;max-width:720px}
+ .auth-panel .field{margin:0}.auth-panel .field.full{grid-column:1/-1}
+ .auth-panel input{max-width:none}.auth-actions{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+ .auth-modes{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:9px}
+ .auth-modes button{border:1px solid var(--line);background:#fff;border-radius:8px;padding:6px 10px;font-size:12px}
+ .auth-modes button.on{background:var(--acc2);border-color:var(--acc);color:#0b524c}
+ .account-line{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-weight:600}
+ .account-line .sub{font-weight:400}.verify-badge{font-size:11px;border-radius:6px;padding:2px 7px;background:var(--warn);color:var(--warnInk)}
+ @media(max-width:520px){.auth-panel{grid-template-columns:1fr}.auth-panel .field.full{grid-column:auto}}
 .quota{text-align:right}
 .quota b{font-size:24px;color:var(--acc)}
 .bar{height:6px;background:#e9ecea;border-radius:9px;overflow:hidden;margin-top:5px;width:160px;margin-left:auto}
@@ -105,7 +114,7 @@ th{font-size:12.5px;color:var(--mute);font-weight:600}
 .muted{color:var(--mute)}
 .busy{opacity:.6;pointer-events:none}
 .status-mini{font-size:11px;border-radius:5px;padding:2px 5px;background:#e6f4f1;color:#0b524c;white-space:nowrap}
-.status-mini.pending{background:#fff4d6;color:#8a5a00}
+.status-mini.pending{background:#fff4d6;color:#8a5a00}.status-mini.unverified{background:#fff4d6;color:#8a5a00}
 .row-actions{display:flex;gap:4px;flex-shrink:0}
 .row-actions .btn{padding:5px 7px;font-size:12px}
 #approvalRows .btn{padding:5px 8px;font-size:12px;margin-bottom:3px}
@@ -166,6 +175,11 @@ th{font-size:12.5px;color:var(--mute);font-weight:600}
     <div class="tools">
       <div class="sub" id="listSum"></div>
     </div>
+    <div class="card sec" id="verifyPanel" hidden>
+      <h3>Nhân sự chờ xác nhận danh tính</h3>
+      <div class="sub" id="verifyCount"></div>
+      <table><thead><tr><th>Họ tên</th><th>Mã tài khoản</th><th>Ngày tạo</th><th>Xác nhận</th></tr></thead><tbody id="verifyRows"></tbody></table>
+    </div>
     <div class="card sec" id="managerPanel" hidden>
       <h3>Phép đang chờ trưởng khoa xét duyệt</h3>
       <div class="sub" id="approvalCount"></div>
@@ -204,10 +218,10 @@ const fmt=k=>{const [,m,d]=k.split("-");return d+"/"+m};
 const fmtLong=k=>{const [y,m,d]=k.split("-");return WD[wdOf(k)]+", "+d+"/"+m+"/"+y};
 const norm=s=>String(s||"").normalize("NFC").replace(/\s+/g," ").trim().toLowerCase();
 const active=l=>ACTIVE.includes(l.status);
-const label=s=>({PENDING:"Chờ duyệt",APPROVED:"Đã đồng ý",REJECTED:"Từ chối",CANCELLED:"Đã hủy"}[s]||s);
+const label=s=>({UNVERIFIED:"Chờ xác minh",PENDING:"Chờ duyệt",APPROVED:"Đã đồng ý",REJECTED:"Từ chối",CANCELLED:"Đã hủy"}[s]||s);
 const lsGet=k=>{try{return localStorage.getItem(k)}catch{return null}};
 const lsSet=(k,v)=>{try{localStorage.setItem(k,v)}catch{}};
-let selectedId=lsGet("np-staff-id")||"";
+let selectedId=lsGet("np-staff-id")||"",authMode="login";
 const me=()=>S.staff.find(p=>p.id===selectedId)||null;
 const myName=()=>me()?.name||"";
 const myLeaves=()=>S.leaves.filter(l=>l.staffId===selectedId&&l.status!=="CANCELLED");
@@ -250,15 +264,54 @@ function whyNot(k){
   return"";
 }
 function renderName(){
-  const box=$("nameBox"),signature=JSON.stringify(S.staff.map(p=>[p.id,p.name,p.role,p.ready]));
-  if(box.dataset.signature===signature){if($("myName"))$("myName").value=selectedId;return}
-  box.dataset.signature=signature;
-  if(!S.staff.length){box.innerHTML='<div class="sub">Chưa có danh sách nhân viên.</div>';return}
-  if(!S.staff.some(p=>p.id===selectedId))selectedId="";
-  box.innerHTML='<select id="myName"><option value="">— Chọn tên của bạn —</option>'+
-    S.staff.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.name)+(p.role==="MANAGER"?" · Trưởng khoa":"")+'</option>').join("")+'</select>';
-  $("myName").value=selectedId;
-  $("myName").onchange=e=>{selectedId=e.target.value;lsSet("np-staff-id",selectedId);sel.clear();render()};
+  const box=$("nameBox"),person=me();
+  if(person){
+    const sig="account:"+person.id+":"+person.verified;
+    if(box.dataset.signature===sig)return;
+    box.dataset.signature=sig;
+    box.innerHTML='<div class="account-line">'+esc(person.name)+
+      (person.role==="MANAGER"?' · Trưởng khoa':' · Nhân viên')+
+      (person.verified?'<span class="status-mini">Đã xác minh</span>':'<span class="verify-badge">Chờ xác minh danh tính</span>')+
+      '</div><div class="sub">Mã tài khoản: '+esc(person.id.slice(0,8))+
+      ' · Mỗi thao tác cần PIN cá nhân.</div><button class="btn" id="logoutBtn" style="margin-top:7px">Đổi tài khoản / Đăng xuất</button>';
+    $("logoutBtn").onclick=()=>{selectedId="";lsSet("np-staff-id","");sel.clear();multi=false;authMode="login";render()};
+    return;
+  }
+  if(!S.staff.length&&authMode==="login")authMode="register";
+  const hasManager=S.staff.some(p=>p.role==="MANAGER");
+  const sig="auth:"+authMode+":"+S.staff.length+":"+hasManager;
+  if(box.dataset.signature===sig)return;
+  box.dataset.signature=sig;
+  const modes=[["login","Đăng nhập"],["register","Tạo tài khoản"]];
+  if(!hasManager)modes.push(["manager","Kích hoạt trưởng khoa"]);
+  box.innerHTML='<div class="auth-modes">'+modes.map(([v,t])=>
+    '<button type="button" data-auth-mode="'+v+'" class="'+(authMode===v?"on":"")+'">'+t+'</button>').join("")+'</div>'+
+    '<div class="auth-panel">'+
+    '<div class="field full"><label for="authName">Họ và tên</label><input id="authName" maxlength="80" autocomplete="name" placeholder="Nhập họ tên đầy đủ"></div>'+
+    '<div class="field"><label for="authPin">PIN cá nhân (10 chữ số)</label><input id="authPin" type="password" inputmode="numeric" autocomplete="'+(authMode==="login"?"current-password":"new-password")+'" maxlength="10" placeholder="10 chữ số"></div>'+
+    (authMode==="login"?'':'<div class="field"><label for="authPin2">Xác nhận PIN</label><input id="authPin2" type="password" inputmode="numeric" maxlength="10" placeholder="Nhập lại PIN"></div>')+
+    (authMode==="manager"?'<div class="field full"><label for="authCode">Mã kích hoạt bí mật do chủ hệ thống cấp</label><input id="authCode" type="password" autocomplete="off" placeholder="Nhập mã kích hoạt một lần"></div>':'')+
+    '<div class="field full auth-actions"><button class="btn pri" id="authSubmit">'+
+    (authMode==="login"?"Đăng nhập":authMode==="manager"?"Kích hoạt tài khoản trưởng khoa":"Tạo tài khoản nhân viên")+
+    '</button><span class="sub">'+(authMode==="login"?"Dùng họ tên và PIN đã tạo.":"PIN gồm đúng 10 chữ số; hãy giữ bí mật.")+'</span></div></div>';
+  box.querySelectorAll("[data-auth-mode]").forEach(b=>b.onclick=()=>{authMode=b.dataset.authMode;renderName()});
+  $("authSubmit").onclick=submitAccount;
+}
+async function submitAccount(){
+  const name=$("authName")?.value.trim()||"",pin=$("authPin")?.value||"";
+  if(name.length<2){toast("Nhập họ tên đầy đủ.");return}
+  if(!/^\d{10}$/.test(pin)){toast("PIN phải gồm đúng 10 chữ số.");return}
+  if(authMode!=="login"&&pin!==($("authPin2")?.value||"")){toast("Hai lần nhập PIN không khớp.");return}
+  const action=authMode==="login"?"login":authMode==="manager"?"activateManager":"register";
+  const body={name,pin};
+  if(authMode==="manager")body.activationCode=$("authCode")?.value||"";
+  const r=await act(action,body);
+  if(!r?.ok){toast(r?.error||"Không thể xác thực tài khoản.",5000);return}
+  selectedId=r.staffId;lsSet("np-staff-id",selectedId);sel.clear();multi=false;
+  authMode="login";render();
+  if(r.role==="MANAGER")toast("Đã kích hoạt tài khoản trưởng khoa.");
+  else if(action==="register")toast("Đã tạo tài khoản. Trưởng khoa cần xác nhận danh tính trước khi duyệt phép.");
+  else toast(r.verified?"Đăng nhập thành công.":"Đăng nhập thành công; tài khoản đang chờ trưởng khoa xác nhận.");
 }
 function renderCal(){
   const mine=myDays(),max=S.settings.maxPerDay;let html="",jump="";
@@ -269,7 +322,7 @@ function renderCal(){
       const k=key(m,d),list=byDate[k]||[],n=list.length,h=hol(k);cnt+=n;const cls=["d"];
       if(wdOf(k)===0)cls.push("sun");
       if(h.locked)cls.push("lock");else if(n>=max)cls.push("full");else if(n>0)cls.push("part");
-      if(mine[k]&&active(mine[k]))cls.push("mine");if(h.label)cls.push("hol");if(sel.has(k))cls.push("sel");
+      if(mine[k])cls.push("mine");if(h.label)cls.push("hol");if(sel.has(k))cls.push("sel");
       const title=fmtLong(k)+(h.label?" · "+h.label:"")+" · "+n+"/"+max+" người nghỉ"+
         (n?": "+list.map(p=>p.name+" ("+label(p.status)+")").join(", "):"");
       cells+='<button class="'+cls.join(" ")+'" data-k="'+k+'" title="'+esc(title)+'"><span class="n">'+d+
@@ -296,15 +349,25 @@ function renderList(){
     byDate[k].map(l=>esc(l.name)+' <span class="status-mini '+l.status.toLowerCase()+'">'+label(l.status)+'</span>').join("<br>")+'</td></tr>'
   ).join(""):'<tr><td colspan="2" class="muted">Chưa có ngày đăng ký.</td></tr>';
   $("listSum").textContent=arr.length+" người · "+current.length+" ngày phép đang giữ chỗ";
-  const manager=me()?.role==="MANAGER";$("managerPanel").hidden=!manager;
+  const manager=me()?.role==="MANAGER";
+  $("managerPanel").hidden=!manager;$("verifyPanel").hidden=!manager;
   if(manager){
+    const unverified=S.staff.filter(p=>p.role!=="MANAGER"&&!p.verified);
+    $("verifyCount").textContent=unverified.length+" tài khoản chưa được xác minh. Chỉ xác nhận sau khi đối chiếu đúng người.";
+    $("verifyRows").innerHTML=unverified.length?unverified.map(p=>{
+      const requests=S.leaves.filter(l=>l.staffId===p.id&&l.status==="UNVERIFIED").map(l=>fmt(l.date)).join(", ");
+      return '<tr><td>'+esc(p.name)+'</td><td><code>'+esc(p.id.slice(0,8))+'</code></td><td>'+esc(p.createdAt||"")+'</td>'+
+        '<td>'+(requests?'<div class="sub">Ngày xin nghỉ: '+esc(requests)+'</div>':'<div class="sub">Chưa gửi đơn</div>')+
+        '<button class="btn pri" data-verify="'+esc(p.id)+'">Xác nhận đúng nhân sự</button></td></tr>';
+    }).join(""):'<tr><td colspan="4" class="muted">Không có tài khoản chờ xác nhận.</td></tr>';
     const pending=S.leaves.filter(l=>l.status==="PENDING"&&l.staffId!==selectedId);
     $("approvalCount").textContent=pending.length+" đơn chờ duyệt";
-    $("approvalRows").innerHTML=pending.length?pending.map(l=>
-      '<tr><td>'+esc(l.name)+'</td><td>'+esc(fmtLong(l.date))+'</td><td>'+esc(l.note||"Phép năm")+'</td>'+
-      '<td><button class="btn pri" data-decision="APPROVED" data-id="'+esc(l.id)+'">Đồng ý</button> '+
-      '<button class="btn dan" data-decision="REJECTED" data-id="'+esc(l.id)+'">Từ chối</button></td></tr>'
-    ).join(""):'<tr><td colspan="4" class="muted">Không có đơn chờ duyệt.</td></tr>';
+    $("approvalRows").innerHTML=pending.length?pending.map(l=>{
+      const owner=S.staff.find(p=>p.id===l.staffId),verified=!!owner?.verified;
+      return '<tr><td>'+esc(l.name)+(verified?'':' <span class="verify-badge">Chưa xác minh</span>')+'</td><td>'+esc(fmtLong(l.date))+'</td><td>'+esc(l.note||"Phép năm")+'</td>'+
+      '<td><button class="btn pri" data-decision="APPROVED" data-id="'+esc(l.id)+'" '+(verified?'':'disabled')+'>Đồng ý</button> '+
+      '<button class="btn dan" data-decision="REJECTED" data-id="'+esc(l.id)+'" '+(verified?'':'disabled')+'>Từ chối</button></td></tr>';
+    }).join(""):'<tr><td colspan="4" class="muted">Không có đơn chờ duyệt.</td></tr>';
   }
 }
 function dialogHTML(){
@@ -313,7 +376,7 @@ function dialogHTML(){
   if(d.kind==="add"){
     title="Xác nhận đăng ký phép";
     body='<p class="sub">'+d.dates.length+" ngày: "+d.dates.map(fmt).join(", ")+'</p>'+
-      '<p class="sub">'+(p?.role==="MANAGER"?"Tự động xác nhận":"Chờ trưởng khoa xét duyệt")+'</p>'+
+      '<p class="sub">'+(p?.role==="MANAGER"?"Tự động xác nhận":p?.verified?"Chờ trưởng khoa xét duyệt":"Chờ xác minh danh tính; chưa giữ chỗ trong hạn mức")+'</p>'+
       '<div class="field"><label>Loại phép</label><select id="dNote">'+
       ["Phép năm","Việc riêng","Nghỉ bù","Hiếu / hỷ","Khác"].map(s=>
         '<option value="'+esc(s)+'" '+(s===(d.note||"Phép năm")?"selected":"")+'>'+esc(s)+'</option>').join("")+'</select></div>';
@@ -329,6 +392,10 @@ function dialogHTML(){
     title=d.decision==="APPROVED"?"Đồng ý nghỉ phép":"Từ chối nghỉ phép";
     body='<p>'+esc(d.leave.name)+' · '+esc(fmtLong(d.leave.date))+'</p>'+
       '<div class="field"><label>Nhận xét (không bắt buộc)</label><input id="dNote" maxlength="200"></div>';
+  }else if(d.kind==="verify"){
+    title="Xác nhận danh tính nhân viên";
+    body='<p>Đối chiếu trực tiếp đúng người trước khi xác nhận tài khoản:</p><p><b>'+esc(d.person.name)+'</b></p><p class="sub">Mã tài khoản: '+esc(d.person.id)+' · Tạo lúc: '+esc(d.person.createdAt||"")+
+      '</p><p class="sub">Sau khi xác nhận, trưởng khoa mới có thể duyệt đơn phép của tài khoản này.</p>';
   }
   return'<button class="x" id="shX" aria-label="Đóng">✕</button><h2>'+title+'</h2>'+body+
     '<div class="field"><label>PIN cá nhân của '+esc(p?.name||"bạn")+'</label>'+
@@ -361,7 +428,8 @@ function renderStatus(){
   if(!CONNECTED)s+='<div class="note err"><b>Chưa kết nối dữ liệu chung:</b> website chưa cấu hình Google Apps Script. Không thể đăng ký thật cho đến khi người quản trị triển khai backend.</div>';
   if(!loaded)s+='<div class="note info">Đang tải dữ liệu…</div>';
   if(loadErr&&CONNECTED)s+='<div class="note err">'+esc(loadErr)+'</div>';
-  if(me()?.role==="MANAGER")s+='<div class="note info">Trưởng khoa có quyền nghỉ phép tự xác nhận và xét duyệt đơn nhân viên trong tab Danh sách.</div>';
+  if(me()?.role==="MANAGER")s+='<div class="note info">Trưởng khoa có quyền nghỉ phép tự xác nhận, xác minh nhân sự lần đầu và xét duyệt đơn trong tab Danh sách.</div>';
+  if(me()&&!me().verified)s+='<div class="note info">Tài khoản đang chờ trưởng khoa xác nhận danh tính. Ngày bạn đăng ký sẽ ở trạng thái Chờ xác minh và chưa giữ chỗ trong hạn mức cho đến khi trưởng khoa xác nhận.</div>';
   $("status").innerHTML=s;
 }
 function render(){
@@ -387,14 +455,19 @@ async function confirmDialog(){
   else if(d.kind==="edit"){action="edit";params.id=d.leave.id;params.date=$("dDate").value;params.note=$("dNote").value}
   else if(d.kind==="remove"){action="remove";params.id=d.leave.id}
   else if(d.kind==="decide"){action="decide";params.id=d.leave.id;params.decision=d.decision;params.decisionNote=$("dNote")?.value||""}
+  else if(d.kind==="verify"){action="verify";params.targetStaffId=d.person.id}
   const r=await act(action,params);if(!r)return;
   if(!r.ok){toast(r.error||"Không thực hiện được.",5500);return}
   dialog=null;
   if(d.kind==="add"){
     const good=(r.results||[]).filter(x=>x.ok),bad=(r.results||[]).filter(x=>!x.ok);
-    toast("Đã ghi "+good.length+" ngày · "+(good[0]?.status==="APPROVED"?"Đã xác nhận":"Chờ duyệt")+
+    const state=good[0]?.status==="APPROVED"?"Đã xác nhận":good[0]?.status==="UNVERIFIED"?"Chờ trưởng khoa xác minh":"Chờ duyệt";
+    toast("Đã ghi "+good.length+" ngày · "+state+
       (bad.length?" · "+bad.length+" ngày không hợp lệ":""),bad.length?5500:3300);
-  }else toast(d.kind==="decide"?"Đã lưu quyết định.":d.kind==="remove"?"Đã hủy phép.":"Đã sửa đăng ký.");
+  }else toast(d.kind==="decide"?"Đã lưu quyết định.":d.kind==="verify"?
+    ("Đã xác nhận nhân sự; "+(r.releasedRequests||0)+" đơn chuyển sang chờ duyệt."+
+    ((r.rejectedRequests||0)?" "+r.rejectedRequests+" đơn không giữ chỗ do vượt hạn mức.":"")):
+    d.kind==="remove"?"Đã hủy phép.":"Đã sửa đăng ký.");
   render();
 }
 $("cal").addEventListener("click",e=>{
@@ -416,6 +489,10 @@ $("ov").addEventListener("click",async e=>{
   if(b.id==="shReg"){setDialog({kind:"add",dates:[openDate],note:"Phép năm"});return}
   if(b.dataset.edit){const l=findLeave(b.dataset.edit);if(l)setDialog({kind:"edit",leave:l});return}
   if(b.dataset.rm){const l=findLeave(b.dataset.rm);if(l)setDialog({kind:"remove",leave:l})}
+});
+$("verifyRows").addEventListener("click",e=>{
+  const b=e.target.closest("button[data-verify]");if(!b)return;
+  const person=S.staff.find(p=>p.id===b.dataset.verify);if(person)setDialog({kind:"verify",person});
 });
 $("approvalRows").addEventListener("click",e=>{
   const b=e.target.closest("button[data-decision]");if(!b)return;

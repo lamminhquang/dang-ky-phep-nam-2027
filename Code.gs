@@ -1,3 +1,4 @@
+/** @OnlyCurrentDoc */
 /**
  * Leave registration 2027 — Google Apps Script backend.
  * Bind this script to the department's Google Spreadsheet.
@@ -10,7 +11,7 @@ const SHEETS = Object.freeze({
 const DEFAULTS = Object.freeze({
   year: 2027, quota: 18, maxPerDay: 2, title: "ĐĂNG KÝ PHÉP 2027"
 });
-const STAFF_COLUMNS = ["name", "staffId", "role", "pinSalt", "pinHash"];
+const STAFF_COLUMNS = ["name", "staffId", "role", "pinSalt", "pinHash", "verified", "createdAt"];
 const LEAVE_COLUMNS = [
   "id", "date", "name", "note", "createdAt", "token",
   "staffId", "status", "decisionNote", "decidedAt", "updatedAt"
@@ -39,8 +40,8 @@ function setup() {
   extendColumns_(getSheet_(SHEETS.staff), STAFF_COLUMNS);
   extendColumns_(getSheet_(SHEETS.leaves), LEAVE_COLUMNS);
   migrateExisting_();
-  return "Đã nâng cấp cấu trúc Sheet, giữ nguyên đăng ký cũ. " +
-    "Điền MANAGER cho trưởng khoa trong NhanSu rồi chạy provisionMissingPins().";
+  return "Đã nâng cấp/kiểm tra cấu trúc Sheet và giữ nguyên đăng ký cũ. " +
+    "Nhân viên có thể tự tạo tài khoản; chạy createManagerActivationCode() để tạo mã kích hoạt trưởng khoa.";
 }
 
 function ensureBaseSheet_(ss, name, headers, defaults) {
@@ -82,6 +83,11 @@ function migrateExisting_() {
         r[1] = next; ids.add(next);
       }
       if (!String(r[2] || "").trim()) r[2] = "EMPLOYEE";
+      // Rows predating self-registration were entered by the Sheet owner.
+      if (!String(r[6] || "").trim()) {
+        r[5] = true;
+        r[6] = now_();
+      }
     });
     staffSh.getRange(2, 1, n, STAFF_COLUMNS.length).setValues(rows);
   }
@@ -178,6 +184,131 @@ function authenticate_(body) {
   return staff;
 }
 
+
+function createManagerActivationCode() {
+  if (getStaff_(true).some(p => p.role === "MANAGER"))
+    throw new Error("Đã có tài khoản trưởng khoa; không thể tạo mã mới.");
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty("manager_invite_hash"))
+    throw new Error("Mã kích hoạt đã được tạo. Kiểm tra Execution log, không tạo mã thứ hai.");
+  const code = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, "").toUpperCase();
+  const salt = Utilities.getUuid();
+  props.setProperty("manager_invite_salt", salt);
+  props.setProperty("manager_invite_hash", hashPin_("manager-invite", code, salt));
+  props.setProperty("manager_invite_used", "false");
+  Logger.log("MÃ KÍCH HOẠT TRƯỞNG KHOA (gửi riêng, chỉ dùng một lần): " + code);
+  return code;
+}
+
+function registerAccount_(body, role) {
+  const name = cleanName_(body.name);
+  const pin = String(body.pin || "");
+  if (name.length < 2 || name.length > 80)
+    throw new Error("Họ tên phải có từ 2 đến 80 ký tự.");
+  if (!/^\d{10}$/.test(pin))
+    throw new Error("PIN phải gồm đúng 10 chữ số.");
+  if (role === "EMPLOYEE" && getStaff_(true).some(p =>
+      normalize_(p.name) === normalize_(name) && p.verified))
+    throw new Error("Tên này đã có tài khoản được xác minh. Hãy đăng nhập hoặc liên hệ trưởng khoa nếu quên PIN.");
+  const cache = CacheService.getScriptCache();
+  const registrationKey = "register_" + hashPin_("register", normalize_(name), "registration-rate-limit").slice(0, 40);
+  const registrations = Number(cache.get(registrationKey) || 0);
+  if (role === "EMPLOYEE" && registrations >= 3)
+    throw new Error("Tên này đã tạo quá nhiều tài khoản chưa xác minh. Liên hệ trưởng khoa để được hỗ trợ.");
+  if (role === "MANAGER") {
+    const props = PropertiesService.getScriptProperties();
+    const salt = props.getProperty("manager_invite_salt");
+    const expected = props.getProperty("manager_invite_hash");
+    if (getStaff_(true).some(p => p.role === "MANAGER") ||
+        props.getProperty("manager_invite_used") === "true" || !salt || !expected ||
+        hashPin_("manager-invite", String(body.activationCode || "").trim().toUpperCase(), salt) !== expected)
+      throw new Error("Mã kích hoạt trưởng khoa không đúng hoặc đã được sử dụng.");
+  }
+  const id = Utilities.getUuid(), salt = Utilities.getUuid();
+  const verified = role === "MANAGER";
+  getSheet_(SHEETS.staff).appendRow([
+    name, id, role, salt, hashPin_(id, pin, salt), verified, now_()
+  ]);
+  if (role === "MANAGER") {
+    const props = PropertiesService.getScriptProperties();
+    props.setProperty("manager_invite_used", "true");
+    props.deleteProperty("manager_invite_hash");
+    props.deleteProperty("manager_invite_salt");
+  } else {
+    cache.put(registrationKey, String(registrations + 1), 3600);
+  }
+  appendAudit_(id, "ACCOUNT_REGISTER", "", role + ": " + name);
+  return { ok: true, staffId: id, name: name, role: role, verified: verified };
+}
+
+function loginByName_(body) {
+  const name = cleanName_(body.name), pin = String(body.pin || "");
+  if (name.length < 2 || pin.length !== 10 || !/^\d{10}$/.test(pin))
+    throw new Error("Tên hoặc PIN không đúng.");
+  const cache = CacheService.getScriptCache();
+  const key = "login_fail_" + hashPin_("login", normalize_(name), "login-rate-limit").slice(0, 40);
+  const failures = Number(cache.get(key) || 0);
+  if (failures >= 5) throw new Error("Bạn nhập sai quá nhiều lần. Thử lại sau 15 phút.");
+  const matches = getStaff_(true).filter(p => normalize_(p.name) === normalize_(name) &&
+    p.pinHash && p.pinSalt && hashPin_(p.id, pin, p.pinSalt) === p.pinHash);
+  if (matches.length !== 1) {
+    cache.put(key, String(failures + 1), 900);
+    throw new Error("Tên hoặc PIN không đúng.");
+  }
+  cache.remove(key);
+  const p = matches[0];
+  return { ok: true, staffId: p.id, name: p.name, role: p.role, verified: p.verified };
+}
+
+function cleanName_(value) {
+  return String(value || "").normalize("NFC").replace(/\s+/g, " ").trim();
+}
+
+function verifyStaff_(body, actor) {
+  if (actor.role !== "MANAGER") throw new Error("Chỉ trưởng khoa được xác nhận nhân sự.");
+  const id = String(body.targetStaffId || "").trim();
+  const sh = getSheet_(SHEETS.staff), n = sh.getLastRow() - 1;
+  if (!id || n < 1) throw new Error("Không tìm thấy tài khoản cần xác nhận.");
+  const rows = sh.getRange(2, 1, n, STAFF_COLUMNS.length).getValues();
+  const i = rows.findIndex(r => String(r[1]) === id);
+  if (i < 0) throw new Error("Không tìm thấy tài khoản cần xác nhận.");
+  if (String(rows[i][2]).toUpperCase() === "MANAGER")
+    throw new Error("Tài khoản trưởng khoa đã được xác nhận khi kích hoạt.");
+  if (boolean_(rows[i][5])) throw new Error("Tài khoản này đã được xác nhận.");
+  if (getStaff_(true).some(p => p.id !== id && p.verified &&
+      normalize_(p.name) === normalize_(rows[i][0])))
+    throw new Error("Đã có tài khoản khác cùng họ tên được xác minh. Chỉ xác minh một tài khoản cho mỗi nhân viên.");
+  sh.getRange(i + 2, 6).setValue(true);
+  const leaveSh = getSheet_(SHEETS.leaves), leaveCount = leaveSh.getLastRow() - 1;
+  let released = 0, rejected = 0;
+  if (leaveCount > 0) {
+    const leaveRows = leaveSh.getRange(2, 1, leaveCount, LEAVE_COLUMNS.length).getValues();
+    const allLeaves = getLeaves_(), settings = getSettings_(), holidays = getHolidays_();
+    leaveRows.forEach((r, index) => {
+      if (String(r[6]) !== id || String(r[7]).toUpperCase() !== "UNVERIFIED") return;
+      const date = dateKey_(r[1]), problem = validationProblem_(date, id, allLeaves,
+        settings, holidays, String(r[0]));
+      const stamp = now_();
+      if (problem) {
+        r[7] = "REJECTED";
+        r[8] = "Không giữ chỗ sau xác minh: " + problem;
+        r[9] = stamp;
+        rejected++;
+      } else {
+        r[7] = "PENDING";
+        r[8] = "";
+        r[9] = "";
+        allLeaves.push({ id: String(r[0]), date: date, staffId: id, status: "PENDING" });
+        released++;
+      }
+      r[10] = stamp;
+      leaveSh.getRange(index + 2, 8, 1, 4).setValues([[r[7], r[8], r[9], r[10]]]);
+    });
+  }
+  appendAudit_(actor.id, "VERIFY_STAFF", id, String(rows[i][0]));
+  return { ok: true, verifiedStaffId: id, releasedRequests: released, rejectedRequests: rejected };
+}
+
 function doGet() {
   try { return json_({ ok: true, data: getData_() }); }
   catch (e) { return json_({ ok: false, error: e.message || String(e) }); }
@@ -187,7 +318,17 @@ function doPost(e) {
   try {
     const body = JSON.parse((e && e.postData && e.postData.contents) || "{}");
     const action = String(body.action || "");
-    if (!["add", "edit", "remove", "decide"].includes(action))
+    if (action === "login") return json_(withLock_(() => {
+      const result = loginByName_(body);
+      result.data = getData_();
+      return result;
+    }));
+    if (action === "register" || action === "activateManager") return json_(withLock_(() => {
+      const result = registerAccount_(body, action === "register" ? "EMPLOYEE" : "MANAGER");
+      result.data = getData_();
+      return result;
+    }));
+    if (!["add", "edit", "remove", "decide", "verify"].includes(action))
       return json_({ ok: false, error: "Thao tác không hỗ trợ." });
     return json_(withLock_(() => {
       const actor = authenticate_(body);
@@ -196,6 +337,7 @@ function doPost(e) {
       if (action === "edit") response = editLeave_(body, actor);
       if (action === "remove") response = cancelLeave_(body, actor);
       if (action === "decide") response = decideLeave_(body, actor);
+      if (action === "verify") response = verifyStaff_(body, actor);
       response.data = getData_();
       return response;
     }));
@@ -219,7 +361,8 @@ function addLeaves_(body, actor) {
   const settings = getSettings_(), hol = getHolidays_();
   const leaves = getLeaves_();
   const rows = [], results = [], now = now_();
-  const status = actor.role === "MANAGER" ? "APPROVED" : "PENDING";
+  const status = actor.role === "MANAGER" ? "APPROVED" :
+    actor.verified ? "PENDING" : "UNVERIFIED";
   for (const date of dates) {
     const problem = validationProblem_(date, actor.id, leaves, settings, hol, "");
     if (problem) {
@@ -253,9 +396,10 @@ function validationProblem_(date, staffId, leaves, settings, holidays, exceptId)
     return "Ngày không hợp lệ hoặc không thuộc năm " + settings.year;
   if (holidays[date] && holidays[date].locked)
     return "Ngày này không nhận đăng ký phép.";
-  const active = leaves.filter(l => ACTIVE.includes(l.status) && l.id !== exceptId);
-  if (active.some(l => l.date === date && l.staffId === staffId))
+  const existing = leaves.filter(l => l.id !== exceptId && l.status !== "CANCELLED");
+  if (existing.some(l => l.date === date && l.staffId === staffId))
     return "Bạn đã đăng ký ngày này.";
+  const active = leaves.filter(l => ACTIVE.includes(l.status) && l.id !== exceptId);
   if (active.filter(l => l.date === date).length >= settings.maxPerDay)
     return "Đã đủ " + settings.maxPerDay + " người/ngày.";
   if (active.filter(l => l.staffId === staffId).length >= settings.quota)
@@ -286,7 +430,8 @@ function editLeave_(body, actor) {
   const problem = validationProblem_(date, actor.id, getLeaves_(),
     getSettings_(), getHolidays_(), old.id);
   if (problem) throw new Error(problem);
-  const status = actor.role === "MANAGER" ? "APPROVED" : "PENDING";
+  const status = actor.role === "MANAGER" ? "APPROVED" :
+    actor.verified ? "PENDING" : "UNVERIFIED";
   target.sheet.getRange(target.row, 2).setValue(date);
   target.sheet.getRange(target.row, 4).setValue(cleanNote_(body.note));
   target.sheet.getRange(target.row, 8, 1, 4)
@@ -320,11 +465,13 @@ function decideLeave_(body, actor) {
   const target = parseLeave_(rows[i]);
   if (target.staffId === actor.id)
     throw new Error("Phép của trưởng khoa tự xác nhận, không cần xét duyệt.");
-  if (target.status !== "PENDING")
-    throw new Error("Chỉ xét duyệt đăng ký đang chờ.");
   const owner = getStaff_(true).find(p => p.id === target.staffId);
   if (!owner || owner.role === "MANAGER")
     throw new Error("Không xét duyệt phép của trưởng khoa hoặc tài khoản chưa xác định.");
+  if (!owner.verified)
+    throw new Error("Trưởng khoa cần xác nhận danh tính nhân viên trước khi duyệt đơn.");
+  if (target.status !== "PENDING")
+    throw new Error("Chỉ xét duyệt đăng ký đang chờ.");
   const stamp = now_();
   sh.getRange(i + 2, 8, 1, 4)
     .setValues([[decision, cleanNote_(body.decisionNote), stamp, stamp]]);
@@ -343,7 +490,8 @@ function getData_() {
   return {
     settings: getSettings_(),
     staff: getStaff_(true).map(p => ({
-      id: p.id, name: p.name, role: p.role, ready: !!p.pinHash
+      id: p.id, name: p.name, role: p.role, ready: !!p.pinHash,
+      verified: p.verified, createdAt: p.createdAt
     })),
     holidays: getHolidays_(),
     leaves: leaves.map(l => ({
@@ -377,7 +525,8 @@ function getStaff_(includeSecrets) {
       const person = {
         name: String(r[0]).trim(), id: String(r[1] || "").trim(),
         role: String(r[2] || "").trim().toUpperCase() === "MANAGER" ?
-          "MANAGER" : "EMPLOYEE"
+          "MANAGER" : "EMPLOYEE",
+        verified: boolean_(r[5]), createdAt: dateTime_(r[6])
       };
       if (includeSecrets) {
         person.pinSalt = String(r[3] || "");

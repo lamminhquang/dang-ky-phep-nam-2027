@@ -49,11 +49,16 @@ class Book {
   getSheetByName(name){return this.sheets.get(name)||null;}
   insertSheet(name){const sh=new Sheet(name);this.sheets.set(name,sh);return sh;}
 }
-const book=new Book(),cache=new Map();
+const book=new Book(),cache=new Map(),properties=new Map();
 const ctx={
   SpreadsheetApp:{getActiveSpreadsheet:()=>book},
   CacheService:{getScriptCache:()=>({
     get:k=>cache.get(k)||null,put:(k,v)=>cache.set(k,v),remove:k=>cache.delete(k)
+  })},
+  PropertiesService:{getScriptProperties:()=>({
+    getProperty:k=>properties.get(k)||null,
+    setProperty:(k,v)=>properties.set(k,String(v)),
+    deleteProperty:k=>properties.delete(k)
   })},
   LockService:{getScriptLock:()=>({waitLock(){},releaseLock(){}})},
   Utilities:{
@@ -153,3 +158,48 @@ assert.equal(get().data.leaves.find(l=>l.id==="legacy-1").status,"PENDING");
 assert.ok(book.getSheetByName("LichSu").getLastRow()>5,"audit recorded");
 assert.equal(get().ok,true);
 console.log("PASS: setup/migration, identities, PIN, ownership, approvals, reset, audit, capacity, status");
+
+// Fresh Sheet: self-registration, name+PIN login, one-time manager invite, verification gate.
+book.sheets.clear();cache.clear();properties.clear();
+assert.match(ctx.setup(),/tự tạo tài khoản/);
+const invite=ctx.createManagerActivationCode();
+assert.match(invite,/^[A-F0-9]{64}$/);
+const newEmp=post("register",{name:"Nguyễn Thị Lan",pin:"1234567890"});
+success(newEmp,"employee self-register");
+assert.equal(newEmp.data.staff[0].role,"EMPLOYEE");
+assert.equal(newEmp.data.staff[0].verified,false);
+assert.equal(newEmp.data.staff[0].ready,true);
+const login=post("login",{name:"Nguyễn Thị Lan",pin:"1234567890"});
+success(login,"login by name and PIN");
+assert.equal(login.staffId,newEmp.staffId);
+fail(post("login",{name:"Nguyễn Thị Lan",pin:"0000000000"}),"Tên hoặc PIN");
+const duplicate=post("register",{name:"Nguyễn Thị Lan",pin:"1234567891"});
+success(duplicate,"same display name can create a separate identity");
+assert.notEqual(duplicate.staffId,newEmp.staffId);
+assert.equal(post("login",{name:"Nguyễn Thị Lan",pin:"1234567891"}).staffId,duplicate.staffId);
+success(post("add",{staffId:duplicate.staffId,pin:"1234567891",dates:["2027-02-01"]}),"unverified duplicate identity does not reserve daily capacity");
+assert.equal(get().data.leaves.find(x=>x.staffId===duplicate.staffId).status,"UNVERIFIED");
+fail(post("activateManager",{name:"Trưởng khoa",pin:"1234567892",activationCode:"WRONG"}),"Mã kích hoạt");
+const newManager=post("activateManager",{name:"Trưởng khoa",pin:"1234567892",activationCode:invite});
+success(newManager,"one-time manager activation");
+assert.equal(newManager.data.staff.find(x=>x.id===newManager.staffId).role,"MANAGER");
+assert.equal(newManager.data.staff.find(x=>x.id===newManager.staffId).verified,true);
+fail(post("activateManager",{name:"Người khác",pin:"1234567893",activationCode:invite}),"Mã kích hoạt");
+const managerOwnLeave=post("add",{staffId:newManager.staffId,pin:"1234567892",dates:["2027-02-01"]});
+success(managerOwnLeave,"manager self-registers and auto-approves");
+const pendingLeave=post("add",{staffId:newEmp.staffId,pin:"1234567890",dates:["2027-02-01"]});
+success(pendingLeave,"unverified employee may submit a request awaiting identity confirmation");
+const firstRequest=get().data.leaves.find(x=>x.staffId===newEmp.staffId);
+assert.equal(firstRequest.status,"UNVERIFIED");
+fail(post("add",{staffId:newEmp.staffId,pin:"1234567890",dates:["2027-02-01"]}),"đã đăng ký");
+fail(post("decide",{staffId:newManager.staffId,pin:"1234567892",id:firstRequest.id,decision:"APPROVED"}),"xác nhận danh tính");
+fail(post("verify",{staffId:newEmp.staffId,pin:"1234567890",targetStaffId:newEmp.staffId}),"trưởng khoa");
+success(post("verify",{staffId:newManager.staffId,pin:"1234567892",targetStaffId:newEmp.staffId}),"manager verifies employee identity");
+assert.equal(get().data.leaves.find(x=>x.id===firstRequest.id).status,"PENDING");
+assert.equal(get().data.leaves.filter(x=>x.date==="2027-02-01"&&["PENDING","APPROVED"].includes(x.status)).length,2);
+fail(post("verify",{staffId:newManager.staffId,pin:"1234567892",targetStaffId:duplicate.staffId}),"tài khoản khác cùng họ tên");
+fail(post("register",{name:"Nguyễn Thị Lan",pin:"1234567894"}),"đã có tài khoản được xác minh");
+success(post("decide",{staffId:newManager.staffId,pin:"1234567892",id:firstRequest.id,decision:"APPROVED"}),"verified employee leave can be approved");
+assert.equal(get().data.staff.find(x=>x.id===newEmp.staffId).verified,true);
+assert.equal(get().data.staff.find(x=>x.id===duplicate.staffId).verified,false);
+console.log("PASS: self-registration, name+PIN login, duplicate names, one-time manager activation, verification gate");
