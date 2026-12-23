@@ -1,353 +1,460 @@
 /**
- * Backend Google Apps Script cho website đăng ký phép 2027.
- * Tạo Google Sheet riêng, mở Extensions > Apps Script, dán file này vào Code.gs.
- * Chạy setup() một lần trước khi triển khai Web App.
+ * Leave registration 2027 — Google Apps Script backend.
+ * Bind this script to the department's Google Spreadsheet.
+ * Never put staff PINs or Google Sheet IDs in the public repository.
  */
-
 const SHEETS = Object.freeze({
-  settings: "CaiDat",
-  staff: "NhanSu",
-  holidays: "NgayLe",
-  leaves: "DangKy"
+  settings: "CaiDat", staff: "NhanSu", holidays: "NgayLe",
+  leaves: "DangKy", audit: "LichSu"
 });
-
 const DEFAULTS = Object.freeze({
-  year: 2027,
-  quota: 18,
-  maxPerDay: 2,
-  title: "ĐĂNG KÝ PHÉP 2027",
-  adminPin: "CHANGE_ME"
+  year: 2027, quota: 18, maxPerDay: 2, title: "ĐĂNG KÝ PHÉP 2027"
 });
-
-const DEFAULT_HOLIDAYS = [
-  ["2027-01-01", "Tết Dương lịch", false],
-  ["2027-04-30", "Giải phóng miền Nam", false],
-  ["2027-05-01", "Quốc tế Lao động", false],
-  ["2027-09-02", "Quốc khánh", false]
+const STAFF_COLUMNS = ["name", "staffId", "role", "pinSalt", "pinHash"];
+const LEAVE_COLUMNS = [
+  "id", "date", "name", "note", "createdAt", "token",
+  "staffId", "status", "decisionNote", "decidedAt", "updatedAt"
 ];
+const AUDIT_COLUMNS = ["at", "actorId", "action", "leaveId", "detail"];
+const ACTIVE = ["PENDING", "APPROVED"];
+const TZ = "Asia/Ho_Chi_Minh";
 
-/**
- * Khởi tạo các sheet và tiêu đề nếu chưa có.
- * Không xóa hoặc ghi đè dữ liệu đã tồn tại.
- */
 function setup() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  if (!ss) {
-    throw new Error("Hãy mở Apps Script từ một Google Sheet (Extensions > Apps Script).");
-  }
-
-  ensureSheet_(ss, SHEETS.settings, ["key", "value"], [
-    ["year", String(DEFAULTS.year)],
-    ["quota", String(DEFAULTS.quota)],
-    ["maxPerDay", String(DEFAULTS.maxPerDay)],
-    ["title", DEFAULTS.title],
-    ["adminPin", DEFAULTS.adminPin]
+  if (!ss) throw new Error("Mở Apps Script từ Google Sheet của khoa.");
+  ensureBaseSheet_(ss, SHEETS.settings, ["key", "value"], [
+    ["year", String(DEFAULTS.year)], ["quota", String(DEFAULTS.quota)],
+    ["maxPerDay", String(DEFAULTS.maxPerDay)], ["title", DEFAULTS.title]
   ]);
-  ensureSheet_(ss, SHEETS.staff, ["name"], []);
-  ensureSheet_(ss, SHEETS.holidays, ["date", "label", "locked"], DEFAULT_HOLIDAYS);
-  ensureSheet_(ss, SHEETS.leaves, ["id", "date", "name", "note", "createdAt", "token"], []);
-
-  return "Đã khởi tạo. Hãy đổi adminPin trong sheet CaiDat và điền danh sách nhân viên.";
+  ensureBaseSheet_(ss, SHEETS.staff, ["name"], []);
+  ensureBaseSheet_(ss, SHEETS.holidays, ["date", "label", "locked"], [
+    ["2027-01-01", "Tết Dương lịch", false],
+    ["2027-04-30", "Giải phóng miền Nam", false],
+    ["2027-05-01", "Quốc tế Lao động", false],
+    ["2027-09-02", "Quốc khánh", false]
+  ]);
+  ensureBaseSheet_(ss, SHEETS.leaves,
+    ["id", "date", "name", "note", "createdAt", "token"], []);
+  ensureBaseSheet_(ss, SHEETS.audit, AUDIT_COLUMNS, []);
+  extendColumns_(getSheet_(SHEETS.staff), STAFF_COLUMNS);
+  extendColumns_(getSheet_(SHEETS.leaves), LEAVE_COLUMNS);
+  migrateExisting_();
+  return "Đã nâng cấp cấu trúc Sheet, giữ nguyên đăng ký cũ. " +
+    "Điền MANAGER cho trưởng khoa trong NhanSu rồi chạy provisionMissingPins().";
 }
 
-function ensureSheet_(ss, name, headers, defaults) {
-  let sheet = ss.getSheetByName(name);
-  if (!sheet) sheet = ss.insertSheet(name);
-
-  if (sheet.getLastRow() === 0) {
-    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
-    if (defaults.length) {
-      sheet.getRange(2, 1, defaults.length, headers.length).setValues(defaults);
-    }
-    sheet.setFrozenRows(1);
+function ensureBaseSheet_(ss, name, headers, defaults) {
+  let sh = ss.getSheetByName(name);
+  if (!sh) sh = ss.insertSheet(name);
+  if (!sh.getLastRow()) {
+    sh.getRange(1, 1, 1, headers.length).setValues([headers]);
+    if (defaults.length)
+      sh.getRange(2, 1, defaults.length, headers.length).setValues(defaults);
+    sh.setFrozenRows(1);
     return;
   }
+  const actual = sh.getRange(1, 1, 1, headers.length).getDisplayValues()[0];
+  if (headers.some((header, i) => actual[i] !== header))
+    throw new Error('Sai tiêu đề sheet "' + name + '". Cần: ' + headers.join(", "));
+}
 
-  const actual = sheet.getRange(1, 1, 1, headers.length).getDisplayValues()[0];
-  if (headers.some((header, index) => actual[index] !== header)) {
-    throw new Error('Sheet "' + name + '" có tiêu đề không đúng. Cần: ' + headers.join(", "));
-  }
-
-  if (sheet.getLastRow() === 1 && defaults.length) {
-    sheet.getRange(2, 1, defaults.length, headers.length).setValues(defaults);
+function extendColumns_(sh, headers) {
+  const existing = sh.getRange(1, 1, 1, headers.length).getDisplayValues()[0];
+  for (let i = 0; i < headers.length; i++) {
+    if (existing[i] && existing[i] !== headers[i])
+      throw new Error("Sai cột " + (i + 1) + " trong " + sh.getName());
+    if (!existing[i]) sh.getRange(1, i + 1).setValue(headers[i]);
   }
 }
 
-function doGet(e) {
-  try {
-    const token = String((e && e.parameter && e.parameter.token) || "");
-    return json_({ ok: true, data: getData_(token) });
-  } catch (error) {
-    return json_({ ok: false, error: error.message || String(error) });
+function migrateExisting_() {
+  const staffSh = getSheet_(SHEETS.staff);
+  const n = staffSh.getLastRow() - 1;
+  if (n > 0) {
+    const rows = staffSh.getRange(2, 1, n, STAFF_COLUMNS.length).getValues();
+    const ids = new Set(rows.map(r => String(r[1] || "").trim()).filter(Boolean));
+    let number = 1;
+    rows.forEach(r => {
+      if (!String(r[0] || "").trim()) return;
+      if (!String(r[1] || "").trim()) {
+        let next;
+        do { next = "NV" + String(number++).padStart(3, "0"); } while (ids.has(next));
+        r[1] = next; ids.add(next);
+      }
+      if (!String(r[2] || "").trim()) r[2] = "EMPLOYEE";
+    });
+    staffSh.getRange(2, 1, n, STAFF_COLUMNS.length).setValues(rows);
   }
+  // Existing records remain approved. Assign owner only for an unambiguous name.
+  const staff = getStaff_(true);
+  const leaveSh = getSheet_(SHEETS.leaves);
+  const m = leaveSh.getLastRow() - 1;
+  if (m > 0) {
+    const rows = leaveSh.getRange(2, 1, m, LEAVE_COLUMNS.length).getValues();
+    rows.forEach(row => {
+      if (!row[0]) return;
+      if (!String(row[6] || "").trim()) {
+        const matches = staff.filter(p => normalize_(p.name) === normalize_(row[2]));
+        if (matches.length === 1) row[6] = matches[0].id;
+      }
+      if (!String(row[7] || "").trim()) row[7] = "APPROVED";
+    });
+    leaveSh.getRange(2, 1, m, LEAVE_COLUMNS.length).setValues(rows);
+  }
+}
+
+/**
+ * Run from Apps Script editor only, after setup() and role assignment.
+ * Returns new PINs ONCE; distribute privately, do not save them in source.
+ * Minimum 10 numeric digits to discourage guessing.
+ */
+function provisionMissingPins() {
+  const sh = getSheet_(SHEETS.staff);
+  const count = sh.getLastRow() - 1;
+  const issued = [];
+  if (count < 1) return issued;
+  const rows = sh.getRange(2, 1, count, STAFF_COLUMNS.length).getValues();
+  rows.forEach(row => {
+    if (!String(row[0] || "").trim() || String(row[4] || "").trim()) return;
+    const pin = newPin_();
+    const salt = Utilities.getUuid();
+    row[3] = salt;
+    row[4] = hashPin_(row[1], pin, salt);
+    issued.push({ staffId: row[1], name: row[0], pin: pin });
+  });
+  sh.getRange(2, 1, count, STAFF_COLUMNS.length).setValues(rows);
+  Logger.log(JSON.stringify(issued));
+  return issued;
+}
+
+function resetStaffPin(staffId) {
+  if (!staffId) throw new Error("Cần staffId để đặt lại PIN.");
+  const sh = getSheet_(SHEETS.staff);
+  const count = sh.getLastRow() - 1;
+  if (count < 1) throw new Error("Chưa có nhân viên.");
+  const rows = sh.getRange(2, 1, count, STAFF_COLUMNS.length).getValues();
+  const i = rows.findIndex(r => String(r[1]) === String(staffId));
+  if (i < 0) throw new Error("Không tìm thấy staffId.");
+  const pin = newPin_(), salt = Utilities.getUuid();
+  sh.getRange(i + 2, 4, 1, 2).setValues([[salt, hashPin_(staffId, pin, salt)]]);
+  return { staffId: staffId, name: rows[i][0], pin: pin };
+}
+
+function newPin_() {
+  let digits = "";
+  while (digits.length < 10)
+    digits += Utilities.getUuid().replace(/\D/g, "");
+  return digits.slice(0, 10);
+}
+
+function hashPin_(id, pin, salt) {
+  // Salted, iterated SHA-256. PINs are never stored or sent back to browsers.
+  let value = String(salt) + ":" + String(id) + ":" + String(pin);
+  for (let i = 0; i < 1200; i++) {
+    const bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,
+      value, Utilities.Charset.UTF_8);
+    value = bytes.map(b => ("0" + (b & 255).toString(16)).slice(-2)).join("");
+  }
+  return value;
+}
+
+function authenticate_(body) {
+  const id = String(body.staffId || "").trim();
+  const pin = String(body.pin || "");
+  if (!id || !pin) throw new Error("Vui lòng chọn nhân viên và nhập PIN.");
+  const cache = CacheService.getScriptCache();
+  const key = "pin_fail_" + id;
+  const failures = Number(cache.get(key) || 0);
+  if (failures >= 5)
+    throw new Error("PIN sai quá nhiều lần. Hãy thử lại sau 15 phút.");
+  const staff = getStaff_(true).find(p => p.id === id);
+  if (!staff || !staff.pinHash || !staff.pinSalt ||
+      pin.length < 8 || pin.length > 64 ||
+      hashPin_(id, pin, staff.pinSalt) !== staff.pinHash) {
+    cache.put(key, String(failures + 1), 900);
+    throw new Error("Mã nhân viên hoặc PIN không đúng.");
+  }
+  cache.remove(key);
+  return staff;
+}
+
+function doGet() {
+  try { return json_({ ok: true, data: getData_() }); }
+  catch (e) { return json_({ ok: false, error: e.message || String(e) }); }
 }
 
 function doPost(e) {
   try {
-    const raw = e && e.postData && e.postData.contents;
-    const body = raw ? JSON.parse(raw) : {};
+    const body = JSON.parse((e && e.postData && e.postData.contents) || "{}");
     const action = String(body.action || "");
-    const token = String(body.token || "");
-
-    if (action === "add") {
-      return json_(withScriptLock_(() => addLeaves_(body, token)));
-    }
-    if (action === "remove") {
-      return json_(withScriptLock_(() => removeLeave_(body, token)));
-    }
-    if (action === "checkPin") {
-      const configuredPin = String(getConfig_().adminPin || "");
-      const valid = configuredPin !== "" &&
-        configuredPin !== DEFAULTS.adminPin &&
-        String(body.pin || "") === configuredPin;
-      return json_({ ok: valid, data: getData_(token) });
-    }
-
-    return json_({ ok: false, error: "Thao tác không được hỗ trợ." });
-  } catch (error) {
-    return json_({ ok: false, error: error.message || String(error) });
+    if (!["add", "edit", "remove", "decide"].includes(action))
+      return json_({ ok: false, error: "Thao tác không hỗ trợ." });
+    return json_(withLock_(() => {
+      const actor = authenticate_(body);
+      let response;
+      if (action === "add") response = addLeaves_(body, actor);
+      if (action === "edit") response = editLeave_(body, actor);
+      if (action === "remove") response = cancelLeave_(body, actor);
+      if (action === "decide") response = decideLeave_(body, actor);
+      response.data = getData_();
+      return response;
+    }));
+  } catch (e) {
+    return json_({ ok: false, error: e.message || String(e) });
   }
 }
 
-function withScriptLock_(callback) {
+function withLock_(fn) {
   const lock = LockService.getScriptLock();
-  lock.waitLock(10000);
-  try {
-    return callback();
-  } finally {
-    lock.releaseLock();
-  }
+  lock.waitLock(15000);
+  try { return fn(); }
+  finally { lock.releaseLock(); }
 }
 
-function addLeaves_(body, token) {
-  const nameInput = String(body.name || "").trim();
+function addLeaves_(body, actor) {
   const dates = Array.isArray(body.dates)
-    ? Array.from(new Set(body.dates.map(value => String(value).trim()))).sort()
-    : [];
-
-  if (!nameInput) {
-    return { ok: false, error: "Vui lòng nhập họ tên.", results: [], data: getData_(token) };
-  }
-  if (!dates.length) {
-    return { ok: false, error: "Chưa chọn ngày nghỉ.", results: [], data: getData_(token) };
-  }
-
-  const settings = getSettings_();
-  const staff = getStaff_();
-  let name = nameInput;
-
-  if (staff.length) {
-    const match = staff.find(person => normalize_(person) === normalize_(nameInput));
-    if (!match) {
-      return { ok: false, error: "Tên không có trong danh sách nhân viên.", results: [], data: getData_(token) };
-    }
-    name = match;
-  }
-
-  const holidays = getHolidays_();
+    ? [...new Set(body.dates.map(String))].sort() : [];
+  if (!dates.length) throw new Error("Chưa chọn ngày nghỉ.");
+  if (dates.length > 366) throw new Error("Quá nhiều ngày trong một lần đăng ký.");
+  const settings = getSettings_(), hol = getHolidays_();
   const leaves = getLeaves_();
-  const results = [];
-  const rowsToAppend = [];
-  const createdAt = Utilities.formatDate(
-    new Date(),
-    Session.getScriptTimeZone() || "Asia/Ho_Chi_Minh",
-    "yyyy-MM-dd HH:mm"
-  );
-
+  const rows = [], results = [], now = now_();
+  const status = actor.role === "MANAGER" ? "APPROVED" : "PENDING";
   for (const date of dates) {
-    let reason = "";
-    if (!isValidDateKey_(date) || Number(date.slice(0, 4)) !== settings.year) {
-      reason = "Ngày không hợp lệ hoặc không thuộc năm " + settings.year;
-    } else if (holidays[date] && holidays[date].locked) {
-      reason = "Ngày này không nhận đăng ký phép.";
-    } else if (leaves.some(item => item.date === date && normalize_(item.name) === normalize_(name))) {
-      reason = "Bạn đã đăng ký ngày này";
-    } else if (leaves.filter(item => item.date === date).length >= settings.maxPerDay) {
-      reason = "Đã đủ " + settings.maxPerDay + " người";
-    } else if (leaves.filter(item => normalize_(item.name) === normalize_(name)).length >= settings.quota) {
-      reason = "Đã hết " + settings.quota + " ngày phép";
-    }
-
-    if (reason) {
-      results.push({ date: date, ok: false, reason: reason });
+    const problem = validationProblem_(date, actor.id, leaves, settings, hol, "");
+    if (problem) {
+      results.push({ date: date, ok: false, reason: problem });
       continue;
     }
-
     const id = Utilities.getUuid();
-    const note = String(body.note || "").trim().slice(0, 200);
-    const record = { id: id, date: date, name: name, note: note, createdAt: createdAt, token: token };
-    leaves.push(record);
-    rowsToAppend.push([id, date, name, note, createdAt, token]);
-    results.push({ date: date, ok: true });
+    const rec = {
+      id: id, date: date, name: actor.name, note: cleanNote_(body.note),
+      createdAt: now, token: "", staffId: actor.id, status: status,
+      decisionNote: "", decidedAt: "", updatedAt: now
+    };
+    leaves.push(rec);
+    rows.push(leaveRow_(rec));
+    results.push({ date: date, ok: true, status: status });
   }
-
-  if (rowsToAppend.length) {
-    const sheet = getSheet_(SHEETS.leaves);
-    sheet.getRange(sheet.getLastRow() + 1, 1, rowsToAppend.length, 6).setValues(rowsToAppend);
+  if (rows.length) {
+    const sh = getSheet_(SHEETS.leaves);
+    sh.getRange(sh.getLastRow() + 1, 1, rows.length, LEAVE_COLUMNS.length)
+      .setValues(rows);
+    rows.forEach(row => appendAudit_(actor.id, "ADD", row[0], row[1] + " " + status));
   }
-
-  const anySuccess = results.some(item => item.ok);
   return {
-    ok: anySuccess,
-    error: anySuccess ? "" : ((results[0] && results[0].reason) || "Không đăng ký được."),
-    results: results,
-    data: getData_(token)
+    ok: rows.length > 0, results: results,
+    error: rows.length ? "" : (results[0] && results[0].reason) || "Không đăng ký được."
   };
 }
 
-function removeLeave_(body, token) {
-  const id = String(body.id || "");
-  if (!id) return { ok: false, error: "Thiếu mã đăng ký.", data: getData_(token) };
-
-  const sheet = getSheet_(SHEETS.leaves);
-  const lastRow = sheet.getLastRow();
-  if (lastRow < 2) return { ok: false, error: "Không tìm thấy đăng ký.", data: getData_(token) };
-
-  const rows = sheet.getRange(2, 1, lastRow - 1, 6).getValues();
-  const index = rows.findIndex(row => String(row[0]) === id);
-  if (index < 0) return { ok: false, error: "Không tìm thấy đăng ký.", data: getData_(token) };
-
-  const ownerToken = String(rows[index][5] || "");
-  const suppliedPin = String(body.pin || "");
-  const configuredPin = String(getConfig_().adminPin || "");
-  const isAdmin = configuredPin !== "" &&
-    configuredPin !== DEFAULTS.adminPin &&
-    suppliedPin === configuredPin;
-
-  if (ownerToken !== token && !isAdmin) {
-    return {
-      ok: false,
-      error: "Chỉ hủy được trên máy đã đăng ký, hoặc nhờ người quản lý.",
-      data: getData_(token)
-    };
-  }
-
-  sheet.deleteRow(index + 2);
-  return { ok: true, data: getData_(token) };
+function validationProblem_(date, staffId, leaves, settings, holidays, exceptId) {
+  if (!isValidDate_(date) || Number(date.slice(0, 4)) !== settings.year)
+    return "Ngày không hợp lệ hoặc không thuộc năm " + settings.year;
+  if (holidays[date] && holidays[date].locked)
+    return "Ngày này không nhận đăng ký phép.";
+  const active = leaves.filter(l => ACTIVE.includes(l.status) && l.id !== exceptId);
+  if (active.some(l => l.date === date && l.staffId === staffId))
+    return "Bạn đã đăng ký ngày này.";
+  if (active.filter(l => l.date === date).length >= settings.maxPerDay)
+    return "Đã đủ " + settings.maxPerDay + " người/ngày.";
+  if (active.filter(l => l.staffId === staffId).length >= settings.quota)
+    return "Đã hết " + settings.quota + " ngày phép.";
+  return "";
 }
 
-function getData_(token) {
-  const settings = getSettings_();
-  const leaves = getLeaves_()
-    .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt))
-    .map(item => ({
-      id: item.id,
-      date: item.date,
-      name: item.name,
-      note: item.note,
-      createdAt: item.createdAt,
-      mine: !!token && item.token === token
-    }));
+function findEditable_(id, actor) {
+  const sh = getSheet_(SHEETS.leaves);
+  const n = sh.getLastRow() - 1;
+  if (n < 1) throw new Error("Không tìm thấy đăng ký.");
+  const rows = sh.getRange(2, 1, n, LEAVE_COLUMNS.length).getValues();
+  const i = rows.findIndex(r => String(r[0]) === id);
+  if (i < 0) throw new Error("Không tìm thấy đăng ký.");
+  const record = parseLeave_(rows[i]);
+  // Never let a manager edit another person's record.
+  if (!record.staffId || record.staffId !== actor.id)
+    throw new Error("Chỉ chủ đăng ký mới được sửa hoặc hủy phép của mình.");
+  return { sheet: sh, row: i + 2, record: record };
+}
 
+function editLeave_(body, actor) {
+  const target = findEditable_(String(body.id || ""), actor);
+  const old = target.record;
+  if (old.status === "CANCELLED")
+    throw new Error("Đăng ký đã hủy, không thể sửa.");
+  const date = String(body.date || "");
+  const problem = validationProblem_(date, actor.id, getLeaves_(),
+    getSettings_(), getHolidays_(), old.id);
+  if (problem) throw new Error(problem);
+  const status = actor.role === "MANAGER" ? "APPROVED" : "PENDING";
+  target.sheet.getRange(target.row, 2).setValue(date);
+  target.sheet.getRange(target.row, 4).setValue(cleanNote_(body.note));
+  target.sheet.getRange(target.row, 8, 1, 4)
+    .setValues([[status, "", "", now_()]]);
+  appendAudit_(actor.id, "EDIT", old.id,
+    old.date + " -> " + date + "; " + old.status + " -> " + status);
+  return { ok: true, status: status };
+}
+
+function cancelLeave_(body, actor) {
+  const target = findEditable_(String(body.id || ""), actor);
+  if (target.record.status === "CANCELLED")
+    throw new Error("Đăng ký đã hủy.");
+  target.sheet.getRange(target.row, 8).setValue("CANCELLED");
+  target.sheet.getRange(target.row, 11).setValue(now_());
+  appendAudit_(actor.id, "CANCEL", target.record.id, target.record.date);
+  return { ok: true };
+}
+
+function decideLeave_(body, actor) {
+  if (actor.role !== "MANAGER") throw new Error("Chỉ trưởng khoa được xét duyệt.");
+  const decision = String(body.decision || "").toUpperCase();
+  if (!["APPROVED", "REJECTED"].includes(decision))
+    throw new Error("Quyết định không hợp lệ.");
+  const sh = getSheet_(SHEETS.leaves);
+  const n = sh.getLastRow() - 1;
+  if (n < 1) throw new Error("Không tìm thấy đăng ký.");
+  const rows = sh.getRange(2, 1, n, LEAVE_COLUMNS.length).getValues();
+  const i = rows.findIndex(r => String(r[0]) === String(body.id || ""));
+  if (i < 0) throw new Error("Không tìm thấy đăng ký.");
+  const target = parseLeave_(rows[i]);
+  if (target.staffId === actor.id)
+    throw new Error("Phép của trưởng khoa tự xác nhận, không cần xét duyệt.");
+  if (target.status !== "PENDING")
+    throw new Error("Chỉ xét duyệt đăng ký đang chờ.");
+  const owner = getStaff_(true).find(p => p.id === target.staffId);
+  if (!owner || owner.role === "MANAGER")
+    throw new Error("Không xét duyệt phép của trưởng khoa hoặc tài khoản chưa xác định.");
+  const stamp = now_();
+  sh.getRange(i + 2, 8, 1, 4)
+    .setValues([[decision, cleanNote_(body.decisionNote), stamp, stamp]]);
+  appendAudit_(actor.id, "DECIDE", target.id,
+    target.date + " " + decision);
+  return { ok: true, status: decision };
+}
+
+function appendAudit_(actorId, action, leaveId, detail) {
+  getSheet_(SHEETS.audit).appendRow([now_(), actorId, action, leaveId, detail]);
+}
+
+function getData_() {
+  const leaves = getLeaves_().sort((a, b) =>
+    a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt));
   return {
-    settings: settings,
-    staff: getStaff_(),
+    settings: getSettings_(),
+    staff: getStaff_(true).map(p => ({
+      id: p.id, name: p.name, role: p.role, ready: !!p.pinHash
+    })),
     holidays: getHolidays_(),
-    leaves: leaves
+    leaves: leaves.map(l => ({
+      id: l.id, date: l.date, name: l.name, note: l.note,
+      createdAt: l.createdAt, staffId: l.staffId, status: l.status,
+      decisionNote: l.decisionNote, decidedAt: l.decidedAt, updatedAt: l.updatedAt
+    }))
   };
 }
 
 function getSettings_() {
-  const config = getConfig_();
+  const cfg = getConfig_();
   return {
-    year: numberOr_(config.year, DEFAULTS.year),
-    quota: numberOr_(config.quota, DEFAULTS.quota),
-    maxPerDay: numberOr_(config.maxPerDay, DEFAULTS.maxPerDay),
-    title: String(config.title || DEFAULTS.title)
+    year: positive_(cfg.year, DEFAULTS.year),
+    quota: positive_(cfg.quota, DEFAULTS.quota),
+    maxPerDay: positive_(cfg.maxPerDay, DEFAULTS.maxPerDay),
+    title: String(cfg.title || DEFAULTS.title)
   };
 }
-
 function getConfig_() {
-  const sheet = getSheet_(SHEETS.settings);
-  const values = sheet.getDataRange().getValues();
-  const config = {};
-  values.slice(1).forEach(row => {
-    const key = String(row[0] || "").trim();
-    if (key) config[key] = row[1];
-  });
-  return config;
+  const values = getSheet_(SHEETS.settings).getDataRange().getValues(), result = {};
+  values.slice(1).forEach(r => { if (r[0]) result[String(r[0]).trim()] = r[1]; });
+  return result;
 }
-
-function getStaff_() {
-  const sheet = getSheet_(SHEETS.staff);
-  if (sheet.getLastRow() < 2) return [];
-  return sheet.getRange(2, 1, sheet.getLastRow() - 1, 1).getDisplayValues()
-    .map(row => String(row[0] || "").trim())
-    .filter(Boolean);
+function getStaff_(includeSecrets) {
+  const sh = getSheet_(SHEETS.staff), n = sh.getLastRow() - 1;
+  if (n < 1) return [];
+  return sh.getRange(2, 1, n, STAFF_COLUMNS.length).getValues()
+    .filter(r => String(r[0] || "").trim())
+    .map(r => {
+      const person = {
+        name: String(r[0]).trim(), id: String(r[1] || "").trim(),
+        role: String(r[2] || "").trim().toUpperCase() === "MANAGER" ?
+          "MANAGER" : "EMPLOYEE"
+      };
+      if (includeSecrets) {
+        person.pinSalt = String(r[3] || "");
+        person.pinHash = String(r[4] || "");
+      }
+      return person;
+    });
 }
-
 function getHolidays_() {
-  const sheet = getSheet_(SHEETS.holidays);
-  const result = {};
-  if (sheet.getLastRow() < 2) return result;
-
-  sheet.getRange(2, 1, sheet.getLastRow() - 1, 3).getValues().forEach(row => {
-    const date = dateKey_(row[0]);
-    if (!date) return;
-    result[date] = {
-      label: String(row[1] || ""),
-      locked: toBoolean_(row[2])
+  const sh = getSheet_(SHEETS.holidays), result = {};
+  if (sh.getLastRow() < 2) return result;
+  sh.getRange(2, 1, sh.getLastRow() - 1, 3).getValues().forEach(r => {
+    const date = dateKey_(r[0]);
+    if (date) result[date] = {
+      label: String(r[1] || ""), locked: boolean_(r[2])
     };
   });
   return result;
 }
-
 function getLeaves_() {
-  const sheet = getSheet_(SHEETS.leaves);
-  if (sheet.getLastRow() < 2) return [];
-  return sheet.getRange(2, 1, sheet.getLastRow() - 1, 6).getValues()
-    .filter(row => row[0] && row[1] && row[2])
-    .map(row => ({
-      id: String(row[0]),
-      date: dateKey_(row[1]),
-      name: String(row[2]),
-      note: String(row[3] || ""),
-      createdAt: row[4] instanceof Date
-        ? Utilities.formatDate(row[4], Session.getScriptTimeZone() || "Asia/Ho_Chi_Minh", "yyyy-MM-dd HH:mm")
-        : String(row[4] || ""),
-      token: String(row[5] || "")
-    }));
+  const sh = getSheet_(SHEETS.leaves), n = sh.getLastRow() - 1;
+  if (n < 1) return [];
+  return sh.getRange(2, 1, n, LEAVE_COLUMNS.length).getValues()
+    .filter(r => r[0] && r[1] && r[2]).map(parseLeave_);
 }
-
+function parseLeave_(r) {
+  return {
+    id: String(r[0]), date: dateKey_(r[1]), name: String(r[2]),
+    note: String(r[3] || ""),
+    createdAt: dateTime_(r[4]), token: String(r[5] || ""),
+    staffId: String(r[6] || "").trim(),
+    status: String(r[7] || "APPROVED").toUpperCase(),
+    decisionNote: String(r[8] || ""), decidedAt: dateTime_(r[9]),
+    updatedAt: dateTime_(r[10])
+  };
+}
+function leaveRow_(r) {
+  return LEAVE_COLUMNS.map(k => r[k] || "");
+}
 function getSheet_(name) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  if (!ss) throw new Error("Không tìm thấy Google Sheet đang liên kết.");
-  const sheet = ss.getSheetByName(name);
-  if (!sheet) throw new Error('Thiếu sheet "' + name + '". Hãy chạy setup() trong Apps Script.');
-  return sheet;
+  if (!ss) throw new Error("Không có Google Sheet liên kết.");
+  const sh = ss.getSheetByName(name);
+  if (!sh) throw new Error('Thiếu sheet "' + name + '". Hãy chạy setup().');
+  return sh;
 }
-
-function dateKey_(value) {
-  if (value instanceof Date) {
-    return Utilities.formatDate(value, Session.getScriptTimeZone() || "Asia/Ho_Chi_Minh", "yyyy-MM-dd");
-  }
-  const text = String(value || "").trim();
-  return /^\d{4}-\d{2}-\d{2}$/.test(text) ? text : "";
+function cleanNote_(value) {
+  const str = String(value || "").trim().slice(0, 200);
+  return /^[=+@-]/.test(str) ? "'" + str : str;
 }
-
-function isValidDateKey_(value) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const parts = value.split("-").map(Number);
-  const date = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
-  return date.getUTCFullYear() === parts[0] &&
-    date.getUTCMonth() === parts[1] - 1 &&
-    date.getUTCDate() === parts[2];
+function now_() { return Utilities.formatDate(new Date(), TZ, "yyyy-MM-dd HH:mm:ss"); }
+function dateTime_(v) {
+  return v instanceof Date ? Utilities.formatDate(v, TZ, "yyyy-MM-dd HH:mm:ss") :
+    String(v || "");
 }
-
-function normalize_(value) {
-  return String(value || "").normalize("NFC").replace(/\s+/g, " ").trim().toLowerCase();
+function dateKey_(v) {
+  if (v instanceof Date) return Utilities.formatDate(v, TZ, "yyyy-MM-dd");
+  const s = String(v || "").trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : "";
 }
-
-function toBoolean_(value) {
-  if (value === true) return true;
-  return ["true", "1", "yes", "co", "có", "khoa", "khóa"].includes(normalize_(value));
+function isValidDate_(s) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const p = s.split("-").map(Number), d = new Date(Date.UTC(p[0], p[1] - 1, p[2]));
+  return d.getUTCFullYear() === p[0] && d.getUTCMonth() === p[1] - 1 &&
+    d.getUTCDate() === p[2];
 }
-
-function numberOr_(value, fallback) {
-  const number = Number(value);
-  return Number.isFinite(number) && number > 0 ? number : fallback;
+function normalize_(s) {
+  return String(s || "").normalize("NFC").replace(/\s+/g, " ").trim().toLowerCase();
 }
-
+function boolean_(v) {
+  return v === true || ["true", "1", "yes", "co", "có", "khoa", "khóa"]
+    .includes(normalize_(v));
+}
+function positive_(v, fallback) {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
 function json_(value) {
   return ContentService.createTextOutput(JSON.stringify(value))
     .setMimeType(ContentService.MimeType.JSON);

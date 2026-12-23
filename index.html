@@ -104,6 +104,11 @@ th{font-size:12.5px;color:var(--mute);font-weight:600}
 .toast.show{opacity:1}
 .muted{color:var(--mute)}
 .busy{opacity:.6;pointer-events:none}
+.status-mini{font-size:11px;border-radius:5px;padding:2px 5px;background:#e6f4f1;color:#0b524c;white-space:nowrap}
+.status-mini.pending{background:#fff4d6;color:#8a5a00}
+.row-actions{display:flex;gap:4px;flex-shrink:0}
+.row-actions .btn{padding:5px 7px;font-size:12px}
+#approvalRows .btn{padding:5px 8px;font-size:12px;margin-bottom:3px}
 @media(max-width:520px){.grid{grid-template-columns:1fr}.me{grid-template-columns:1fr}.quota{text-align:left}.bar{margin-left:0}}
 </style>
 </head>
@@ -115,7 +120,7 @@ th{font-size:12.5px;color:var(--mute);font-weight:600}
       <div class="sub" id="subtitle"></div>
     </div>
     <div class="hbtns">
-      <button class="btn xl" id="xlBtn">⬇ Xuất Excel</button>
+      <button class="btn xl" id="xlBtn">⬇ Xuất Excel (đã duyệt)</button>
       <div class="tabs" id="tabs">
         <button data-v="cal" class="on">Lịch</button>
         <button data-v="list">Danh sách</button>
@@ -160,7 +165,11 @@ th{font-size:12.5px;color:var(--mute);font-weight:600}
   <section id="vList" hidden>
     <div class="tools">
       <div class="sub" id="listSum"></div>
-      <button class="btn" id="adminBtn">Quản lý</button>
+    </div>
+    <div class="card sec" id="managerPanel" hidden>
+      <h3>Phép đang chờ trưởng khoa xét duyệt</h3>
+      <div class="sub" id="approvalCount"></div>
+      <table><thead><tr><th>Họ tên</th><th>Ngày nghỉ</th><th>Loại phép</th><th>Quyết định</th></tr></thead><tbody id="approvalRows"></tbody></table>
     </div>
     <div class="card sec">
       <h3>Theo người</h3>
@@ -182,295 +191,241 @@ th{font-size:12.5px;color:var(--mute);font-weight:600}
 <div class="toast" id="toast"></div>
 
 <script>
-const WD = ["Chủ nhật","Thứ Hai","Thứ Ba","Thứ Tư","Thứ Năm","Thứ Sáu","Thứ Bảy"];
-const DEMO = !API_URL;
+const WD=["Chủ nhật","Thứ Hai","Thứ Ba","Thứ Tư","Thứ Năm","Thứ Sáu","Thứ Bảy"];
+const CONNECTED=!!API_URL,ACTIVE=["PENDING","APPROVED"];
+let S={settings:{year:2027,maxPerDay:2,quota:18,title:"ĐĂNG KÝ PHÉP 2027"},staff:[],holidays:{},leaves:[]};
+let byDate={},loaded=false,loadErr="",busy=false,multi=false,sel=new Set(),openDate=null,dialog=null,view="cal";
+const $=id=>document.getElementById(id);
+const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const pad=n=>String(n).padStart(2,"0"),Y=()=>S.settings.year;
+const key=(m,d)=>Y()+"-"+pad(m+1)+"-"+pad(d),parts=k=>k.split("-").map(Number);
+const wdOf=k=>{const [y,m,d]=parts(k);return new Date(y,m-1,d).getDay()};
+const fmt=k=>{const [,m,d]=k.split("-");return d+"/"+m};
+const fmtLong=k=>{const [y,m,d]=k.split("-");return WD[wdOf(k)]+", "+d+"/"+m+"/"+y};
+const norm=s=>String(s||"").normalize("NFC").replace(/\s+/g," ").trim().toLowerCase();
+const active=l=>ACTIVE.includes(l.status);
+const label=s=>({PENDING:"Chờ duyệt",APPROVED:"Đã đồng ý",REJECTED:"Từ chối",CANCELLED:"Đã hủy"}[s]||s);
+const lsGet=k=>{try{return localStorage.getItem(k)}catch{return null}};
+const lsSet=(k,v)=>{try{localStorage.setItem(k,v)}catch{}};
+let selectedId=lsGet("np-staff-id")||"";
+const me=()=>S.staff.find(p=>p.id===selectedId)||null;
+const myName=()=>me()?.name||"";
+const myLeaves=()=>S.leaves.filter(l=>l.staffId===selectedId&&l.status!=="CANCELLED");
+const myActive=()=>myLeaves().filter(active);
+function myDays(){const o={};for(const l of myLeaves())if(!o[l.date]||active(l))o[l.date]=l;return o}
+const hol=k=>S.holidays[k]||{};
+function toast(msg,ms=3000){const t=$("toast");t.textContent=msg;t.classList.add("show");clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove("show"),ms)}
 
-let S = { settings: { year: 2027, maxPerDay: 2, quota: 18, title: "ĐĂNG KÝ PHÉP 2027" }, staff: [], holidays: {}, leaves: [] };
-let byDate = {}, loaded = false, loadErr = "", busy = false;
-let multi = false, sel = new Set(), openDate = null, view = "cal", adminPin = "";
-
-const $ = id => document.getElementById(id);
-const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
-const pad = n => String(n).padStart(2, "0");
-const Y = () => S.settings.year;
-const key = (m, d) => `${Y()}-${pad(m + 1)}-${pad(d)}`;
-const parts = k => k.split("-").map(Number);
-const wdOf = k => { const [y, m, d] = parts(k); return new Date(y, m - 1, d).getDay(); };
-const fmt = k => { const [, m, d] = k.split("-"); return `${d}/${m}`; };
-const fmtLong = k => { const [y, m, d] = k.split("-"); return `${WD[wdOf(k)]}, ${d}/${m}/${y}`; };
-const norm = s => String(s || "").normalize("NFC").replace(/\s+/g, " ").trim().toLowerCase();
-
-function lsGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
-function lsSet(k, v) { try { localStorage.setItem(k, v); } catch {} }
-function toast(msg, ms = 2800) { const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), ms); }
-
-let TOKEN = lsGet("np-token");
-if (!TOKEN) { TOKEN = (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36)).replace(/-/g, ""); lsSet("np-token", TOKEN); }
-try { adminPin = sessionStorage.getItem("np-pin") || ""; } catch {}
-
-/* ================= API ================= */
-async function api(action, body = {}) {
-  if (DEMO) return demoApi(action, body);
-  let r;
-  if (action === "list") r = await fetch(`${API_URL}?token=${encodeURIComponent(TOKEN)}&t=${Date.now()}`);
-  else r = await fetch(API_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ action, token: TOKEN, ...body }) });
-  if (!r.ok) throw new Error("HTTP " + r.status);
+/* Browser identity is merely a selection. Every mutation requires its PIN. */
+async function api(action,body={}){
+  if(!CONNECTED)throw Error("Chưa kết nối Google Sheets.");
+  const r=action==="list"?await fetch(API_URL+"?t="+Date.now(),{cache:"no-store"}):
+    await fetch(API_URL,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify({action,...body})});
+  if(!r.ok)throw Error("HTTP "+r.status);
   return r.json();
 }
-
-/* Chế độ thử: mô phỏng máy chủ bằng bộ nhớ trình duyệt */
-function demoApi(action, body) {
-  let st; try { st = JSON.parse(lsGet("np-demo") || "null"); } catch {}
-  st ||= { leaves: [] };
-  const settings = { year: 2027, maxPerDay: 2, quota: 18, title: "ĐĂNG KÝ PHÉP 2027" };
-  const holidays = { "2027-01-01": { label: "Tết Dương lịch" }, "2027-04-30": { label: "Giải phóng miền Nam" }, "2027-05-01": { label: "Quốc tế Lao động" }, "2027-09-02": { label: "Quốc khánh" } };
-  const data = () => ({ settings, staff: [], holidays, leaves: st.leaves.map(l => ({ ...l, token: undefined, mine: l.token === TOKEN })) });
-  const save = () => lsSet("np-demo", JSON.stringify(st));
-  if (action === "add") {
-    const name = String(body.name || "").trim(); const results = [];
-    for (const d of [...body.dates].sort()) {
-      const cnt = st.leaves.filter(l => l.date === d).length, used = st.leaves.filter(l => norm(l.name) === norm(name)).length;
-      let reason = "";
-      if (st.leaves.some(l => l.date === d && norm(l.name) === norm(name))) reason = "Bạn đã đăng ký ngày này";
-      else if (holidays[d]?.locked) reason = "Ngày không nhận phép";
-      else if (cnt >= settings.maxPerDay) reason = `Đã đủ ${settings.maxPerDay} người`;
-      else if (used >= settings.quota) reason = `Đã hết ${settings.quota} ngày phép`;
-      if (reason) { results.push({ date: d, ok: false, reason }); continue; }
-      st.leaves.push({ id: Math.random().toString(36).slice(2, 10), date: d, name, note: body.note || "", createdAt: (d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`)(new Date()), token: TOKEN });
-      results.push({ date: d, ok: true });
+async function load(quiet=false){
+  if(!CONNECTED){loaded=true;loadErr="Chưa cấu hình Google Apps Script.";render();return}
+  try{const r=await api("list");if(!r.ok)throw Error(r.error||"Lỗi máy chủ");S=r.data;loadErr=""}
+  catch(e){loadErr="Không tải được dữ liệu chung. Kiểm tra Web App và bấm Cập nhật. ("+e.message+")"}
+  loaded=true;render();if(!quiet&&loadErr)toast(loadErr);
+}
+async function act(action,body){
+  if(busy)return null;
+  busy=true;document.body.classList.add("busy");let r=null;
+  try{r=await api(action,body);if(r?.data)S=r.data;else if(r?.ok)await load(true)}
+  catch(e){toast("Không gửi được: "+e.message,4500)}
+  finally{busy=false;document.body.classList.remove("busy");render()}
+  return r;
+}
+function rebuild(){byDate={};for(const l of S.leaves)if(active(l))(byDate[l.date]||=[]).push(l);
+  for(const k in byDate)byDate[k].sort((a,b)=>String(a.createdAt).localeCompare(String(b.createdAt)))}
+function whyNot(k){
+  if(!CONNECTED)return"Chưa kết nối Google Sheets.";
+  if(!me())return"Chọn tên của bạn trước khi đăng ký.";
+  if(!me().ready)return"Nhân viên chưa được cấp PIN.";
+  if(hol(k).locked)return"Ngày này không nhận đăng ký.";
+  if((byDate[k]||[]).length>=S.settings.maxPerDay)return"Đã đủ "+S.settings.maxPerDay+" người/ngày.";
+  if(myActive().length+sel.size>=S.settings.quota&&!sel.has(k))return"Bạn đã hết "+S.settings.quota+" ngày phép.";
+  return"";
+}
+function renderName(){
+  const box=$("nameBox"),signature=JSON.stringify(S.staff.map(p=>[p.id,p.name,p.role,p.ready]));
+  if(box.dataset.signature===signature){if($("myName"))$("myName").value=selectedId;return}
+  box.dataset.signature=signature;
+  if(!S.staff.length){box.innerHTML='<div class="sub">Chưa có danh sách nhân viên.</div>';return}
+  if(!S.staff.some(p=>p.id===selectedId))selectedId="";
+  box.innerHTML='<select id="myName"><option value="">— Chọn tên của bạn —</option>'+
+    S.staff.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.name)+(p.role==="MANAGER"?" · Trưởng khoa":"")+'</option>').join("")+'</select>';
+  $("myName").value=selectedId;
+  $("myName").onchange=e=>{selectedId=e.target.value;lsSet("np-staff-id",selectedId);sel.clear();render()};
+}
+function renderCal(){
+  const mine=myDays(),max=S.settings.maxPerDay;let html="",jump="";
+  for(let m=0;m<12;m++){
+    const first=(new Date(Y(),m,1).getDay()+6)%7,dim=new Date(Y(),m+1,0).getDate();let cnt=0,cells="";
+    for(let i=0;i<first;i++)cells+='<div class="d blank"></div>';
+    for(let d=1;d<=dim;d++){
+      const k=key(m,d),list=byDate[k]||[],n=list.length,h=hol(k);cnt+=n;const cls=["d"];
+      if(wdOf(k)===0)cls.push("sun");
+      if(h.locked)cls.push("lock");else if(n>=max)cls.push("full");else if(n>0)cls.push("part");
+      if(mine[k]&&active(mine[k]))cls.push("mine");if(h.label)cls.push("hol");if(sel.has(k))cls.push("sel");
+      const title=fmtLong(k)+(h.label?" · "+h.label:"")+" · "+n+"/"+max+" người nghỉ"+
+        (n?": "+list.map(p=>p.name+" ("+label(p.status)+")").join(", "):"");
+      cells+='<button class="'+cls.join(" ")+'" data-k="'+k+'" title="'+esc(title)+'"><span class="n">'+d+
+        '</span><span class="c">'+(n?n+"/"+max:"")+'</span></button>';
     }
-    save(); const ok = results.some(r => r.ok);
-    return { ok, results, error: ok ? "" : results[0]?.reason, data: data() };
+    html+='<div class="card month" id="m'+m+'"><h3>Tháng '+(m+1)+'<small>'+(cnt?cnt+" lượt nghỉ":"")+
+      '</small></h3><div class="wd"><div>T2</div><div>T3</div><div>T4</div><div>T5</div><div>T6</div><div>T7</div><div>CN</div></div><div class="days">'+cells+'</div></div>';
+    jump+='<button data-m="'+m+'">T'+(m+1)+'</button>';
   }
-  if (action === "remove") {
-    const l = st.leaves.find(x => x.id === body.id);
-    if (!l) return { ok: false, error: "Không tìm thấy đăng ký.", data: data() };
-    if (l.token !== TOKEN && body.pin !== "1234") return { ok: false, error: "Chỉ hủy được trên máy đã đăng ký, hoặc nhờ người quản lý.", data: data() };
-    st.leaves = st.leaves.filter(x => x !== l); save(); return { ok: true, data: data() };
-  }
-  if (action === "checkPin") return { ok: body.pin === "1234", data: data() };
-  return { ok: true, data: data() };
+  $("cal").innerHTML=html;$("monthJump").innerHTML=jump;
+  $("maxNote").textContent="· Tối đa "+max+" người/ngày, tính cả đơn chờ duyệt";
 }
-
-async function load(quiet) {
-  try {
-    const res = await api("list");
-    if (!res.ok) throw new Error(res.error || "Lỗi máy chủ");
-    S = res.data; loadErr = "";
-  } catch (e) {
-    loadErr = "Không tải được dữ liệu. Kiểm tra mạng rồi bấm ↻ Cập nhật." + (DEMO ? "" : ` (${e.message})`);
-  }
-  loaded = true; render();
-  if (!quiet && loadErr) toast(loadErr);
-}
-
-async function act(action, body) {
-  if (busy) return null;
-  busy = true; document.body.classList.add("busy");
-  try {
-    const res = await api(action, body);
-    if (res.data) S = res.data;
-    return res;
-  } catch (e) {
-    toast("Không gửi được, kiểm tra mạng và thử lại.");
-    return null;
-  } finally {
-    busy = false; document.body.classList.remove("busy"); render();
+function renderList(){
+  const current=S.leaves.filter(active),people={};
+  for(const l of current){const k=l.staffId||norm(l.name);(people[k]||={name:l.name,days:[]}).days.push(l)}
+  const arr=Object.values(people).sort((a,b)=>a.name.localeCompare(b.name,"vi"));
+  $("byPerson").innerHTML=arr.length?arr.map(p=>{
+    p.days.sort((a,b)=>a.date.localeCompare(b.date));
+    return'<tr><td>'+esc(p.name)+'</td><td>'+p.days.length+'</td><td class="chips">'+
+      p.days.map(l=>'<span>'+fmt(l.date)+(l.status==="PENDING"?" · chờ duyệt":"")+'</span>').join("")+'</td></tr>';
+  }).join(""):'<tr><td colspan="3" class="muted">Chưa có ai đăng ký.</td></tr>';
+  $("byDay").innerHTML=Object.keys(byDate).length?Object.keys(byDate).sort().map(k=>
+    '<tr><td style="white-space:nowrap">'+esc(fmtLong(k))+'</td><td>'+
+    byDate[k].map(l=>esc(l.name)+' <span class="status-mini '+l.status.toLowerCase()+'">'+label(l.status)+'</span>').join("<br>")+'</td></tr>'
+  ).join(""):'<tr><td colspan="2" class="muted">Chưa có ngày đăng ký.</td></tr>';
+  $("listSum").textContent=arr.length+" người · "+current.length+" ngày phép đang giữ chỗ";
+  const manager=me()?.role==="MANAGER";$("managerPanel").hidden=!manager;
+  if(manager){
+    const pending=S.leaves.filter(l=>l.status==="PENDING"&&l.staffId!==selectedId);
+    $("approvalCount").textContent=pending.length+" đơn chờ duyệt";
+    $("approvalRows").innerHTML=pending.length?pending.map(l=>
+      '<tr><td>'+esc(l.name)+'</td><td>'+esc(fmtLong(l.date))+'</td><td>'+esc(l.note||"Phép năm")+'</td>'+
+      '<td><button class="btn pri" data-decision="APPROVED" data-id="'+esc(l.id)+'">Đồng ý</button> '+
+      '<button class="btn dan" data-decision="REJECTED" data-id="'+esc(l.id)+'">Từ chối</button></td></tr>'
+    ).join(""):'<tr><td colspan="4" class="muted">Không có đơn chờ duyệt.</td></tr>';
   }
 }
-
-/* ================= helpers ================= */
-function myName() { const el = $("myName"); return el ? el.value.trim() : ""; }
-function myLeaves() { const n = norm(myName()); return n ? S.leaves.filter(l => norm(l.name) === n) : []; }
-function myDays() { const o = {}; myLeaves().forEach(l => o[l.date] = l); return o; }
-function hol(k) { return S.holidays[k] || {}; }
-function rebuild() {
-  byDate = {};
-  for (const l of S.leaves) (byDate[l.date] ||= []).push(l);
-  for (const k in byDate) byDate[k].sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
-}
-function whyNot(k) {
-  if (hol(k).locked) return "Ngày này không nhận đăng ký phép.";
-  const n = (byDate[k] || []).length;
-  if (n >= S.settings.maxPerDay) return `Ngày này đã đủ ${S.settings.maxPerDay} người nghỉ.`;
-  if (!myName()) return "Chọn / nhập họ tên của bạn ở trên trước khi đăng ký.";
-  if (myLeaves().length + sel.size >= S.settings.quota && !sel.has(k)) return `Bạn đã dùng hết ${S.settings.quota} ngày phép.`;
-  return "";
-}
-
-/* ================= render ================= */
-function renderName() {
-  const box = $("nameBox"), cur = myName() || lsGet("np-name") || "";
-  const want = S.staff.length ? "select" : "input";
-  if (box.dataset.kind === want && (want === "input" || box.dataset.n === String(S.staff.length))) return;
-  box.dataset.kind = want; box.dataset.n = S.staff.length;
-  if (want === "select") {
-    box.innerHTML = `<select id="myName"><option value="">— Chọn tên của bạn —</option>${S.staff.map(n => `<option>${esc(n)}</option>`).join("")}</select>`;
-    const hit = S.staff.find(n => norm(n) === norm(cur)); if (hit) $("myName").value = hit;
-  } else {
-    box.innerHTML = `<input id="myName" placeholder="Nhập họ tên, VD: Nguyễn Thị Lan" maxlength="60" autocomplete="name">`;
-    $("myName").value = cur;
+function dialogHTML(){
+  const d=dialog,p=me();if(!d)return"";
+  let title="",body="";
+  if(d.kind==="add"){
+    title="Xác nhận đăng ký phép";
+    body='<p class="sub">'+d.dates.length+" ngày: "+d.dates.map(fmt).join(", ")+'</p>'+
+      '<p class="sub">'+(p?.role==="MANAGER"?"Tự động xác nhận":"Chờ trưởng khoa xét duyệt")+'</p>'+
+      '<div class="field"><label>Loại phép</label><select id="dNote">'+
+      ["Phép năm","Việc riêng","Nghỉ bù","Hiếu / hỷ","Khác"].map(s=>
+        '<option value="'+esc(s)+'" '+(s===(d.note||"Phép năm")?"selected":"")+'>'+esc(s)+'</option>').join("")+'</select></div>';
+  }else if(d.kind==="edit"){
+    title="Sửa phép của bạn";
+    body='<div class="field"><label>Ngày nghỉ</label><input id="dDate" type="date" value="'+esc(d.leave.date)+
+      '" min="'+Y()+'-01-01" max="'+Y()+'-12-31"></div>'+
+      '<div class="field"><label>Ghi chú</label><input id="dNote" maxlength="200" value="'+esc(d.leave.note)+'"></div>'+
+      '<p class="sub">'+(p?.role==="MANAGER"?"Tự xác nhận lại.":"Sau khi sửa, đơn trở về Chờ duyệt.")+'</p>';
+  }else if(d.kind==="remove"){
+    title="Hủy phép của bạn";body='<p>Xác nhận hủy phép ngày <b>'+esc(fmtLong(d.leave.date))+'</b>?</p>';
+  }else if(d.kind==="decide"){
+    title=d.decision==="APPROVED"?"Đồng ý nghỉ phép":"Từ chối nghỉ phép";
+    body='<p>'+esc(d.leave.name)+' · '+esc(fmtLong(d.leave.date))+'</p>'+
+      '<div class="field"><label>Nhận xét (không bắt buộc)</label><input id="dNote" maxlength="200"></div>';
   }
-  $("myName").addEventListener(want === "select" ? "change" : "input", () => { lsSet("np-name", myName()); render(); });
+  return'<button class="x" id="shX" aria-label="Đóng">✕</button><h2>'+title+'</h2>'+body+
+    '<div class="field"><label>PIN cá nhân của '+esc(p?.name||"bạn")+'</label>'+
+    '<input id="dPin" type="password" inputmode="numeric" autocomplete="off" maxlength="64" placeholder="Nhập PIN để xác nhận"></div>'+
+    '<button class="btn pri" id="dlgGo" style="width:100%">Xác nhận</button>';
 }
-
-function renderCal() {
-  const mine = myDays(), max = S.settings.maxPerDay;
-  let html = "", jump = "";
-  for (let m = 0; m < 12; m++) {
-    const first = (new Date(Y(), m, 1).getDay() + 6) % 7, dim = new Date(Y(), m + 1, 0).getDate();
-    let cnt = 0, cells = "";
-    for (let i = 0; i < first; i++) cells += `<div class="d blank"></div>`;
-    for (let d = 1; d <= dim; d++) {
-      const k = key(m, d), list = byDate[k] || [], n = list.length, h = hol(k);
-      cnt += n;
-      const cls = ["d"];
-      if (wdOf(k) === 0) cls.push("sun");
-      if (h.locked) cls.push("lock"); else if (n >= max) cls.push("full"); else if (n > 0) cls.push("part");
-      if (mine[k]) cls.push("mine");
-      if (h.label) cls.push("hol");
-      if (sel.has(k)) cls.push("sel");
-      const title = `${fmtLong(k)}${h.label ? " · " + h.label : ""} · ${n}/${max} người nghỉ${n ? ": " + list.map(p => p.name).join(", ") : ""}`;
-      cells += `<button class="${cls.join(" ")}" data-k="${k}" title="${esc(title)}"><span class="n">${d}</span><span class="c">${n ? n + "/" + max : ""}</span></button>`;
-    }
-    html += `<div class="card month" id="m${m}"><h3>Tháng ${m + 1}<small>${cnt ? cnt + " lượt nghỉ" : ""}</small></h3>
-      <div class="wd"><div>T2</div><div>T3</div><div>T4</div><div>T5</div><div>T6</div><div>T7</div><div>CN</div></div>
-      <div class="days">${cells}</div></div>`;
-    jump += `<button data-m="${m}">T${m + 1}</button>`;
-  }
-  $("cal").innerHTML = html;
-  $("monthJump").innerHTML = jump;
-  $("maxNote").textContent = `· Tối đa ${max} người/ngày`;
+function renderSheet(){
+  if(dialog){$("sheet").innerHTML=dialogHTML();$("ov").classList.add("show");return}
+  if(!openDate){$("ov").classList.remove("show");return}
+  const k=openDate,h=hol(k),list=S.leaves.filter(l=>l.date===k&&l.status!=="CANCELLED");
+  const count=(byDate[k]||[]).length,own=myDays()[k],reason=own?"":whyNot(k);
+  let s='<button class="x" id="shX" aria-label="Đóng">✕</button><h2>'+esc(fmtLong(k))+'</h2>';
+  if(h.label)s+='<span class="pill hol">'+esc(h.label)+'</span>';
+  s+='<span class="pill '+(count>=S.settings.maxPerDay?"full":"")+'">'+count+'/'+S.settings.maxPerDay+' người giữ chỗ</span>';
+  if(h.locked)s+='<span class="pill">Không nhận phép</span>';
+  s+='<ul class="ppl">'+(list.length?list.map(l=>
+    '<li><div><div class="nm">'+esc(l.name)+(l.staffId===selectedId?" (bạn)":"")+'</div>'+
+    '<div class="nt">'+esc(label(l.status))+(l.note?" · "+esc(l.note):"")+'</div>'+
+    (l.decisionNote?'<div class="nt">Nhận xét: '+esc(l.decisionNote)+'</div>':"")+'</div>'+
+    (l.staffId===selectedId?'<div class="row-actions"><button class="btn" data-edit="'+esc(l.id)+'">Sửa</button> '+
+      '<button class="btn dan" data-rm="'+esc(l.id)+'">Hủy</button></div>':"")+'</li>'
+  ).join(""):'<li class="empty">Chưa có ai đăng ký ngày này.</li>')+'</ul>';
+  if(!own&&!reason)s+='<button class="btn pri" id="shReg" style="width:100%">Đăng ký nghỉ ngày này</button>';
+  else if(!own)s+='<div class="reason">'+esc(reason)+'</div>';
+  if(own&&own.status==="REJECTED")s+='<p class="sub">Đơn bị từ chối. Bạn có thể sửa và gửi lại.</p>';
+  $("sheet").innerHTML=s;$("ov").classList.add("show");
 }
-
-function renderList() {
-  const people = {};
-  S.leaves.forEach(l => { const k = norm(l.name); (people[k] ||= { name: l.name, days: [] }).days.push(l.date); });
-  const arr = Object.values(people).sort((a, b) => a.name.localeCompare(b.name, "vi"));
-  $("byPerson").innerHTML = arr.length ? arr.map(p => { p.days.sort(); return `<tr><td>${esc(p.name)}</td><td>${p.days.length}</td><td class="chips">${p.days.map(k => `<span>${fmt(k)}</span>`).join("")}</td></tr>`; }).join("")
-    : `<tr><td colspan="3" class="muted">Chưa có ai đăng ký.</td></tr>`;
-  const ks = Object.keys(byDate).sort();
-  $("byDay").innerHTML = ks.length ? ks.map(k => `<tr><td style="white-space:nowrap">${esc(fmtLong(k))}${hol(k).label ? `<br><span class="muted" style="font-size:12px">${esc(hol(k).label)}</span>` : ""}</td>
-      <td>${byDate[k].map(p => esc(p.name) + (p.note ? ` <span class="muted">(${esc(p.note)})</span>` : "")).join("<br>")}</td></tr>`).join("")
-    : `<tr><td colspan="2" class="muted">Chưa có ngày nào được đăng ký.</td></tr>`;
-  $("listSum").textContent = `${arr.length} người · ${S.leaves.length} ngày phép đã đăng ký`;
-  $("adminBtn").textContent = adminPin ? "Đang ở chế độ quản lý ✓" : "Quản lý";
+function renderStatus(){
+  let s="";
+  if(!CONNECTED)s+='<div class="note err"><b>Chưa kết nối dữ liệu chung:</b> website chưa cấu hình Google Apps Script. Không thể đăng ký thật cho đến khi người quản trị triển khai backend.</div>';
+  if(!loaded)s+='<div class="note info">Đang tải dữ liệu…</div>';
+  if(loadErr&&CONNECTED)s+='<div class="note err">'+esc(loadErr)+'</div>';
+  if(me()?.role==="MANAGER")s+='<div class="note info">Trưởng khoa có quyền nghỉ phép tự xác nhận và xét duyệt đơn nhân viên trong tab Danh sách.</div>';
+  $("status").innerHTML=s;
 }
-
-function renderSheet() {
-  if (!openDate) { $("ov").classList.remove("show"); return; }
-  const k = openDate, list = byDate[k] || [], h = hol(k), mineL = myDays()[k];
-  const reason = mineL ? "" : whyNot(k);
-  let s = `<button class="x" id="shX" aria-label="Đóng">✕</button><h2>${esc(fmtLong(k))}</h2>`;
-  if (h.label) s += `<span class="pill hol">${esc(h.label)}</span>`;
-  s += `<span class="pill ${list.length >= S.settings.maxPerDay ? "full" : ""}">${list.length}/${S.settings.maxPerDay} người nghỉ</span>`;
-  if (h.locked) s += `<span class="pill">Không nhận phép</span>`;
-  s += `<ul class="ppl">${list.length ? list.map(p => `<li><div><div class="nm">${esc(p.name)}${p.mine ? ' <span class="muted">(máy này)</span>' : ""}</div>${p.note ? `<div class="nt">${esc(p.note)}</div>` : ""}</div>
-      ${(p.mine || adminPin) ? `<button class="lnk" data-rm="${esc(p.id)}">${p.mine ? "Hủy" : "Xóa"}</button>` : ""}</li>`).join("") : `<li class="empty">Chưa có ai đăng ký nghỉ ngày này.</li>`}</ul>`;
-  if (mineL) {
-    s += mineL.mine ? `<button class="btn dan" data-rm="${esc(mineL.id)}" style="width:100%">Hủy đăng ký ngày này</button>`
-      : `<div class="reason">Bạn đã đăng ký ngày này từ một máy khác. Muốn hủy thì mở trang trên máy đó, hoặc nhờ người quản lý.</div>`;
-  } else if (!reason) {
-    s += `<div class="field"><label for="shNote">Ghi chú (không bắt buộc)</label>
-      <select id="shNote"><option value="">Phép năm</option><option>Việc riêng</option><option>Nghỉ bù</option><option>Hiếu / hỷ</option><option>Khác</option></select></div>
-      <button class="btn pri" id="shReg" style="width:100%">Đăng ký nghỉ ngày này</button>`;
-  } else s += `<div class="reason">${esc(reason)}</div>`;
-  $("sheet").innerHTML = s;
-  $("ov").classList.add("show");
+function render(){
+  rebuild();document.title=S.settings.title||"Đăng ký phép";$("title").textContent=S.settings.title||"Đăng ký phép";
+  $("subtitle").textContent=SUBTITLE+" · 01/01/"+Y()+" – 31/12/"+Y();
+  renderName();renderStatus();const u=myActive().length;
+  $("used").textContent=u;$("quota").textContent=S.settings.quota;
+  $("usedBar").style.width=Math.min(100,u/S.settings.quota*100)+"%";
+  if(view==="cal")renderCal();else renderList();
+  renderSheet();$("mbar").classList.toggle("show",multi);$("mCount").textContent="Đã chọn "+sel.size+" ngày";
+  $("mGo").disabled=!sel.size||!CONNECTED;$("multiBtn").disabled=!CONNECTED||!me()||!me().ready;$("xlBtn").disabled=!CONNECTED||!!loadErr;$("multiBtn").classList.toggle("on",multi);
+  $("multiBtn").textContent=multi?"Đang chọn nhiều ngày":"Chọn nhiều ngày";
 }
-
-function renderStatus() {
-  let s = "";
-  if (DEMO) s += `<div class="note info"><b>Chế độ thử:</b> dữ liệu chỉ lưu trên máy này. Khi nối với Google Sheet (xem hướng dẫn) thì mọi người mới thấy chung.</div>`;
-  if (!loaded) s += `<div class="note info">Đang tải dữ liệu…</div>`;
-  if (loadErr) s += `<div class="note err">${esc(loadErr)}</div>`;
-  $("status").innerHTML = s;
-}
-
-function render() {
-  rebuild();
-  document.title = S.settings.title || "Đăng ký phép";
-  $("title").textContent = S.settings.title || "Đăng ký phép";
-  $("subtitle").textContent = `${SUBTITLE} · 01/01/${Y()} – 31/12/${Y()}`;
-  renderStatus(); renderName();
-  const u = myLeaves().length;
-  $("used").textContent = u; $("quota").textContent = S.settings.quota;
-  $("usedBar").style.width = Math.min(100, u / S.settings.quota * 100) + "%";
-  if (view === "cal") renderCal(); else renderList();
-  renderSheet();
-  $("mbar").classList.toggle("show", multi);
-  $("mCount").textContent = `Đã chọn ${sel.size} ngày`;
-  $("mGo").disabled = !sel.size;
-  $("multiBtn").classList.toggle("on", multi);
-  $("multiBtn").textContent = multi ? "Đang chọn nhiều ngày" : "Chọn nhiều ngày";
-}
-
-/* ================= actions ================= */
-async function register(dates, note) {
-  const name = myName();
-  if (!name) { toast("Chọn / nhập họ tên của bạn trước."); $("myName")?.focus(); return; }
-  const res = await act("add", { name, dates, note });
-  if (!res) return;
-  const okN = (res.results || []).filter(r => r.ok).length, bad = (res.results || []).filter(r => !r.ok);
-  if (!res.ok) { toast(res.error || "Không đăng ký được."); return; }
-  let msg = okN === 1 ? `Đã đăng ký nghỉ ${fmt(dates.find(d => res.results.find(r => r.date === d && r.ok)) || dates[0])}` : `Đã đăng ký ${okN} ngày`;
-  if (bad.length) msg += ` · ${bad.length} ngày không được: ` + bad.slice(0, 3).map(b => `${fmt(b.date)} (${b.reason})`).join(", ");
-  toast(msg, bad.length ? 5000 : 2800);
-}
-async function remove(id) {
-  const res = await act("remove", { id, pin: adminPin });
-  if (res) toast(res.ok ? "Đã hủy đăng ký" : (res.error || "Không hủy được"));
-}
-
-$("cal").addEventListener("click", e => {
-  const b = e.target.closest("button[data-k]"); if (!b) return;
-  const k = b.dataset.k;
-  if (multi) {
-    if (sel.has(k)) sel.delete(k);
-    else if (myDays()[k]) toast("Bạn đã đăng ký ngày này rồi.");
-    else { const r = whyNot(k); if (r) toast(r); else sel.add(k); }
-    render(); return;
-  }
-  openDate = k; render();
-});
-$("monthJump").addEventListener("click", e => { const b = e.target.closest("button[data-m]"); if (b) $("m" + b.dataset.m).scrollIntoView({ behavior: "smooth", block: "start" }); });
-$("multiBtn").onclick = () => { multi = !multi; sel.clear(); render(); };
-$("mCancel").onclick = () => { multi = false; sel.clear(); render(); };
-$("mGo").onclick = async () => { const ks = [...sel].sort(); multi = false; sel.clear(); render(); await register(ks, ""); };
-$("refreshBtn").onclick = () => load();
-
-$("ov").addEventListener("click", async e => {
-  if (e.target.id === "ov" || e.target.id === "shX") { openDate = null; render(); return; }
-  const k = openDate; if (!k) return;
-  if (e.target.id === "shReg") { const note = $("shNote").value; openDate = null; await register([k], note); }
-  else if (e.target.dataset.rm) { const id = e.target.dataset.rm; if (e.target.classList.contains("dan")) openDate = null; await remove(id); }
-  else if (e.target.id === "pinGo") {
-    const pin = $("pinIn").value.trim(); const res = await act("checkPin", { pin });
-    if (res?.ok) { adminPin = pin; try { sessionStorage.setItem("np-pin", pin); } catch {} closePin(); toast("Đã vào chế độ quản lý — có thể xóa đăng ký của bất kỳ ai."); }
-    else if (res) toast("Sai mã quản lý.");
-  }
-});
-document.addEventListener("keydown", e => { if (e.key === "Escape" && openDate) { openDate = null; render(); } });
-
-function closePin() { openDate = null; $("ov").classList.remove("show"); render(); }
-$("adminBtn").onclick = () => {
-  if (adminPin) { adminPin = ""; try { sessionStorage.removeItem("np-pin"); } catch {} toast("Đã thoát chế độ quản lý."); render(); return; }
-  openDate = "__pin";
-  $("sheet").innerHTML = `<button class="x" id="shX">✕</button><h2>Chế độ quản lý</h2>
-    <p class="sub">Nhập mã quản lý (đặt trong Google Sheet, trang “CaiDat”) để xóa được đăng ký của bất kỳ ai.${DEMO ? " Chế độ thử: mã là 1234." : ""}</p>
-    <div class="field"><input id="pinIn" type="password" inputmode="numeric" placeholder="Mã quản lý"></div>
-    <button class="btn pri" id="pinGo" style="width:100%">Xác nhận</button>`;
-  $("ov").classList.add("show"); $("pinIn").focus();
-};
-const _renderSheet = renderSheet;
-renderSheet = function () { if (openDate === "__pin") return; _renderSheet(); };
-
-$("tabs").addEventListener("click", e => {
-  const b = e.target.closest("button[data-v]"); if (!b) return;
-  view = b.dataset.v;
-  [...$("tabs").children].forEach(x => x.classList.toggle("on", x === b));
-  $("vCal").hidden = view !== "cal"; $("vList").hidden = view !== "list";
+const setDialog=d=>{openDate=null;dialog=d;render()};
+const closeOverlay=()=>{openDate=null;dialog=null;render()};
+const findLeave=id=>S.leaves.find(l=>l.id===id);
+async function confirmDialog(){
+  if(!dialog||!me()){toast("Chọn nhân viên trước.");return}
+  const pin=$("dPin")?.value||"";
+  if(!pin){toast("Nhập PIN cá nhân.");$("dPin")?.focus();return}
+  const d=dialog,base={staffId:selectedId,pin};let action="",params={...base};
+  if(d.kind==="add"){action="add";params.dates=d.dates;params.note=$("dNote")?.value||"Phép năm"}
+  else if(d.kind==="edit"){action="edit";params.id=d.leave.id;params.date=$("dDate").value;params.note=$("dNote").value}
+  else if(d.kind==="remove"){action="remove";params.id=d.leave.id}
+  else if(d.kind==="decide"){action="decide";params.id=d.leave.id;params.decision=d.decision;params.decisionNote=$("dNote")?.value||""}
+  const r=await act(action,params);if(!r)return;
+  if(!r.ok){toast(r.error||"Không thực hiện được.",5500);return}
+  dialog=null;
+  if(d.kind==="add"){
+    const good=(r.results||[]).filter(x=>x.ok),bad=(r.results||[]).filter(x=>!x.ok);
+    toast("Đã ghi "+good.length+" ngày · "+(good[0]?.status==="APPROVED"?"Đã xác nhận":"Chờ duyệt")+
+      (bad.length?" · "+bad.length+" ngày không hợp lệ":""),bad.length?5500:3300);
+  }else toast(d.kind==="decide"?"Đã lưu quyết định.":d.kind==="remove"?"Đã hủy phép.":"Đã sửa đăng ký.");
   render();
+}
+$("cal").addEventListener("click",e=>{
+  const b=e.target.closest("button[data-k]");if(!b)return;const k=b.dataset.k;
+  if(multi){if(sel.has(k))sel.delete(k);else if(myDays()[k])toast("Bạn đã đăng ký ngày này.");
+    else{const r=whyNot(k);if(r)toast(r);else sel.add(k)}render();return}
+  openDate=k;render();
+});
+$("monthJump").addEventListener("click",e=>{const b=e.target.closest("button[data-m]");
+  if(b)$("m"+b.dataset.m).scrollIntoView({behavior:"smooth",block:"start"})});
+$("multiBtn").onclick=()=>{multi=!multi;sel.clear();render()};
+$("mCancel").onclick=()=>{multi=false;sel.clear();render()};
+$("mGo").onclick=()=>{const dates=[...sel].sort();multi=false;sel.clear();setDialog({kind:"add",dates,note:"Phép năm"})};
+$("refreshBtn").onclick=()=>load();
+$("ov").addEventListener("click",async e=>{
+  if(e.target.id==="ov"||e.target.id==="shX"){closeOverlay();return}
+  const b=e.target.closest("button");if(!b)return;
+  if(b.id==="dlgGo"){await confirmDialog();return}
+  if(b.id==="shReg"){setDialog({kind:"add",dates:[openDate],note:"Phép năm"});return}
+  if(b.dataset.edit){const l=findLeave(b.dataset.edit);if(l)setDialog({kind:"edit",leave:l});return}
+  if(b.dataset.rm){const l=findLeave(b.dataset.rm);if(l)setDialog({kind:"remove",leave:l})}
+});
+$("approvalRows").addEventListener("click",e=>{
+  const b=e.target.closest("button[data-decision]");if(!b)return;
+  const l=findLeave(b.dataset.id);if(l)setDialog({kind:"decide",leave:l,decision:b.dataset.decision});
+});
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&(dialog||openDate))closeOverlay()});
+$("tabs").addEventListener("click",e=>{
+  const b=e.target.closest("button[data-v]");if(!b)return;view=b.dataset.v;
+  [...$("tabs").children].forEach(x=>x.classList.toggle("on",x===b));
+  $("vCal").hidden=view!=="cal";$("vList").hidden=view!=="list";render();
 });
 
 /* ================= Xuất Excel (bố cục giống file mẫu) ================= */
@@ -492,11 +447,14 @@ $("xlBtn").onclick = async () => {
     toast("Đã tải file Excel.");
   } catch (e) {
     toast("Không tạo được file Excel (cần có mạng để tải thư viện).");
-  } finally { btn.disabled = false; btn.textContent = "⬇ Xuất Excel"; }
+  } finally { btn.disabled = false; btn.textContent = "⬇ Xuất Excel (đã duyệt)"; }
 };
 
 async function buildWorkbook() {
   const year = Y(), max = S.settings.maxPerDay;
+  const exportByDate = {};
+  S.leaves.filter(l => l.status === "APPROVED").forEach(l =>
+    (exportByDate[l.date] ||= []).push(l));
   const wb = new ExcelJS.Workbook();
   wb.creator = "Đăng ký phép";
   const TNR = "Times New Roman";
@@ -538,7 +496,7 @@ async function buildWorkbook() {
     cur.setDate(cur.getDate() + 14);
     if (blockDays.every(d => d.getFullYear() !== year)) break;
     const keys = blockDays.map(d => d.getFullYear() === year ? `${year}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` : null);
-    const nRows = Math.max(max, ...keys.map(k => (k && byDate[k] ? byDate[k].length : 0)));
+    const nRows = Math.max(max, ...keys.map(k => (k && exportByDate[k] ? exportByDate[k].length : 0)));
 
     // dòng ngày (nền vàng)
     keys.forEach((k, i) => {
@@ -557,7 +515,7 @@ async function buildWorkbook() {
     for (let r = 0; r < nRows; r++) {
       keys.forEach((k, i) => {
         const c = ws.getCell(row, i + 1);
-        const p = k && byDate[k] ? byDate[k][r] : null;
+        const p = k && exportByDate[k] ? exportByDate[k][r] : null;
         if (p) { c.value = p.name; if (p.note) c.note = p.note; }
         c.font = { name: TNR, size: 11 };
         c.alignment = { horizontal: "center", vertical: "middle", shrinkToFit: true };
@@ -585,7 +543,7 @@ async function buildWorkbook() {
     { header: "Họ tên", key: "ten", width: 28 }, { header: "Ghi chú", key: "gc", width: 18 }, { header: "Thời gian đăng ký", key: "tg", width: 19 }
   ]);
   let i = 0;
-  Object.keys(byDate).sort().forEach(k => byDate[k].forEach(p => ws2.addRow({ stt: ++i, ngay: utc(k), thu: WD[wdOf(k)], ten: p.name, gc: p.note || "Phép năm", tg: p.createdAt })));
+  Object.keys(exportByDate).sort().forEach(k => exportByDate[k].forEach(p => ws2.addRow({ stt: ++i, ngay: utc(k), thu: WD[wdOf(k)], ten: p.name, gc: p.note || "Phép năm", tg: p.createdAt })));
   ws2.getColumn("ngay").numFmt = "dd/mm/yyyy";
   body(ws2);
   ws2.getColumn("stt").alignment = { horizontal: "center" };
@@ -600,8 +558,8 @@ async function buildWorkbook() {
   ws3.getRow(1).getCell(3).alignment = { horizontal: "center", vertical: "middle", wrapText: true };
   ws3.getRow(1).height = 32;
   const people = {};
-  S.leaves.forEach(l => { const k = norm(l.name); (people[k] ||= { name: l.name, days: [] }).days.push(l.date); });
-  S.staff.forEach(n => { people[norm(n)] ||= { name: n, days: [] }; });
+  S.leaves.filter(l => l.status === "APPROVED").forEach(l => { const k = l.staffId || norm(l.name); (people[k] ||= { name: l.name, days: [] }).days.push(l.date); });
+  S.staff.forEach(p => { people[p.id] ||= { name: p.name, days: [] }; });
   Object.values(people).sort((a, b) => a.name.localeCompare(b.name, "vi")).forEach((p, j) => {
     p.days.sort();
     ws3.addRow({ stt: j + 1, ten: p.name, sn: p.days.length, cl: Math.max(0, S.settings.quota - p.days.length), cn: p.days.map(fmt).join(", ") });

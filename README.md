@@ -1,101 +1,89 @@
-# Đăng ký phép năm 2027
+# Đăng ký phép năm 2027 — Khoa U Gan
 
-Bản triển khai độc lập cho website đăng ký phép năm 2027. Giao diện và luồng thao tác được giữ theo source giao diện công khai của website tham khảo; hạn mức được đổi từ **12** thành **18 ngày/người/năm**. Backend Google Apps Script và Google Sheet là bản riêng, không kết nối dữ liệu với website cũ.
+Website đăng ký phép cho nhân viên và trưởng khoa. **Vẫn dùng repository và đường link GitHub Pages cũ**: https://lamminhquang.github.io/dang-ky-phep-nam-2027/
+
+> **Chưa thể đưa vào sử dụng thật chỉ bằng GitHub Pages.** Mọi người chỉ thấy chung dữ liệu sau khi chủ sở hữu cấu hình và triển khai Google Apps Script, rồi điền URL Web App vào index.html. Khi API_URL trống, website chủ động khóa thao tác đăng ký (không giả vờ lưu dữ liệu trên máy như phiên bản cũ).
+
+## Phân quyền
+
+| Quyền | Nhân viên | Trưởng khoa |
+|---|:---:|:---:|
+| Xem lịch, danh sách đăng ký | ✓ | ✓ |
+| Đăng ký phép cho bản thân | ✓ | ✓ |
+| Sửa/hủy phép của bản thân | ✓ | ✓ |
+| Đăng ký/sửa/hủy hộ người khác | ✗ | ✗ |
+| Đồng ý/từ chối và ghi nhận xét cho đơn của nhân viên | ✗ | ✓ |
+| Phép bản thân tự xác nhận, không cần duyệt | ✗ | ✓ |
+
+Mỗi lần đăng ký/sửa/hủy/duyệt đều phải nhập **PIN cá nhân**; mã không lưu trên trình duyệt. Chọn tên trên website **không phải** là xác thực — backend luôn kiểm tra PIN, danh tính và quyền sở hữu. Nhân viên được đổi ngày hoặc ghi chú trong đơn của mình; đơn đã duyệt sau khi nhân viên sửa sẽ trở lại **Chờ duyệt**. Trưởng khoa sửa phép của bản thân thì vẫn **Đã đồng ý**.
+
+Trạng thái: PENDING (chờ duyệt), APPROVED (đã đồng ý), REJECTED (từ chối), CANCELLED (đã hủy). Đơn chờ duyệt và đã đồng ý đều **giữ chỗ** trong hạn mức 18 ngày/người/năm, tối đa 2 người/ngày (mặc định, sửa được ở CaiDat). Đơn từ chối/hủy **không** chiếm chỗ. File Excel chỉ xuất các đơn **đã đồng ý**.
 
 ## Cấu trúc
 
-- `index.html`: website chạy trên GitHub Pages.
-- `Code.gs`: backend Google Apps Script.
-- `appsscript.json`: cấu hình Apps Script, múi giờ Việt Nam.
-- `tests/smoke-test.js`: kiểm tra tĩnh các cấu hình quan trọng.
+- index.html: giao diện, lịch, danh sách, hộp nhập PIN và xuất Excel.
+- Code.gs: API Google Apps Script; mọi kiểm tra quyền được thực hiện tại đây.
+- appsscript.json: múi giờ Việt Nam.
+- tests/backend.test.js: kiểm thử logic bằng Google Sheets mô phỏng.
 
-## 1. Đưa website lên GitHub
+## Triển khai an toàn với dữ liệu thật
 
-1. Tạo repository `dang-ky-phep-nam-2027`.
-2. Upload các file và thư mục trong project này lên **thư mục gốc** của repository (không upload thư mục `.git`).
-3. Vào **Settings → Pages**.
-4. Trong **Build and deployment**, chọn **Deploy from a branch**.
-5. Chọn branch `main`, folder `/ (root)`, rồi Save.
+**1. Sao lưu trước.** Nếu đã có Google Sheet cũ, tạo bản sao dự phòng. Không xóa các tab hay hàng hiện có. Nếu chưa có Google Sheet, tạo mới và mở **Extensions → Apps Script** từ chính Sheet đó.
 
-GitHub Pages sẽ cung cấp địa chỉ website sau khi hoàn tất triển khai.
+**2. Cập nhật Apps Script.** Thay nội dung Code.gs trong Apps Script bằng file của repository này, đồng thời kiểm tra file manifest appsscript.json. Chạy hàm setup() bằng tài khoản sở hữu Sheet và cấp quyền cần thiết.
 
-## 2. Tạo Google Sheet riêng
+setup() tạo/kiểm tra 5 tab:
+- CaiDat: key, value; mặc định năm 2027, hạn mức 18, tối đa 2 người/ngày.
+- NhanSu: name, staffId, role, pinSalt, pinHash.
+- NgayLe: date, label, locked.
+- DangKy: id, date, name, note, createdAt, token (cũ), staffId, status, decisionNote, decidedAt, updatedAt.
+- LichSu: at, actorId, action, leaveId, detail.
 
-Website cần Google Apps Script để mọi người cùng xem và cập nhật một dữ liệu chung. Nếu chưa cấu hình Apps Script, website vẫn mở ở chế độ thử; dữ liệu khi đó chỉ lưu trong trình duyệt/máy đang sử dụng.
+Hàm nâng cấp **không xóa đăng ký cũ**. Đơn cũ mặc định APPROVED và được tự gắn staffId nếu họ tên khớp duy nhất trong NhanSu. **Kiểm tra cột staffId trong tab DangKy sau nâng cấp.** Các đơn chưa ghép được nhân viên cần người sở hữu Sheet đối chiếu rồi điền mã đúng, không tự suy đoán. Dữ liệu thử cũ trong localStorage của từng trình duyệt *không* tự trở thành dữ liệu chung.
 
-1. Tạo một Google Sheet mới do chủ sở hữu tự quản lý.
-2. Trong Google Sheet, chọn **Extensions → Apps Script**.
-3. Thay nội dung file `Code.gs` bằng source trong project này.
-4. Trong Apps Script, mở **Project Settings**, bật hiển thị file manifest `appsscript.json`; thay nội dung manifest bằng file cùng tên trong project.
-5. Chọn hàm `setup` và bấm **Run** một lần; cấp quyền cho Apps Script truy cập Google Sheet.
-6. Quay lại Google Sheet. Hàm `setup()` tạo bốn sheet:
-   - `CaiDat`: cấu hình năm, hạn mức, số người tối đa/ngày, tiêu đề và mã quản lý.
-   - `NhanSu`: danh sách nhân viên.
-   - `NgayLe`: ngày lễ/ngày khóa đăng ký.
-   - `DangKy`: dữ liệu đăng ký nghỉ.
-7. Trong sheet `CaiDat`, đổi giá trị `CHANGE_ME` của `adminPin` thành mã quản lý riêng. Không để mã mặc định.
-8. Trong sheet `NhanSu`, nhập mỗi nhân viên trên một dòng ở cột `name`. Nếu danh sách này để trống, giao diện cho phép nhập họ tên tự do.
-9. Kiểm tra sheet `NgayLe`. Các ngày mẫu trong source giao diện được thêm sẵn; có thể thêm, sửa hoặc xóa theo lịch thực tế. Cột `locked` đặt `TRUE` nếu ngày đó không nhận đăng ký phép, `FALSE` nếu vẫn nhận.
+**3. Nhập nhân sự và xác định trưởng khoa.** Điền tên thật vào cột name của NhanSu; nếu thêm người sau setup(), chạy setup() lại để cấp staffId mới. Ở cột role, đặt **MANAGER cho trưởng khoa** và EMPLOYEE cho người còn lại. Trưởng khoa **cũng là một dòng nhân viên**, không cần tạo hai tài khoản. Không nhập mã PIN dưới dạng văn bản vào Sheet.
 
-### Cấu hình mặc định
+**4. Cấp PIN riêng.** Sau khi đã có danh sách và phân vai, chạy provisionMissingPins() bằng Apps Script editor. Hàm tạo **PIN số 10 chữ số** cho nhân viên chưa có mã, lưu salt và hash vào Sheet, rồi trả ra danh sách mã mới **một lần** trong kết quả/Execution log. Gửi từng PIN **riêng cho đúng người**. Không chụp công khai danh sách, không đưa mã vào GitHub, file Excel chung hay nhóm chat khoa. Nếu làm mất PIN, người sở hữu Script chạy resetStaffPin(staffId) để cấp mã mới; có thể tạo hàm chạy tạm trong Apps Script editor:
 
-| Thiết lập | Giá trị |
-|---|---:|
-| Năm | 2027 |
-| Hạn mức mỗi nhân viên | **18 ngày** |
-| Số người tối đa nghỉ cùng ngày | 2 |
-| Múi giờ | Asia/Ho_Chi_Minh |
+~~~javascript
+function runResetOnePin() {
+  Logger.log(resetStaffPin("NV001")); // thay bằng staffId cần cấp lại
+}
+~~~
 
-Có thể thay đổi `quota` hoặc `maxPerDay` trong sheet `CaiDat` khi cần; không phải sửa logic trong `Code.gs`.
+Chạy hàm tạm rồi xóa hàm đó. Không viết PIN thật vào source.
 
-## 3. Triển khai Apps Script Web App
+**5. Triển khai Apps Script Web App.** Mở **Deploy → Manage deployments → Edit → New version** nếu đã có deployment, hoặc **Deploy → New deployment → Web app** khi tạo lần đầu. Thiết lập Execute as: Me và quyền truy cập phù hợp cho website tĩnh (thường Anyone). Sao chép đường link kết thúc bằng /exec. Nếu là deployment cũ, cập nhật đúng deployment đó để không phải đổi URL backend. Mã adminPin và cơ chế xóa bằng token trình duyệt của phiên bản cũ **không còn được sử dụng**: phải triển khai backend mới, không để backend cũ vẫn mở.
 
-1. Trong Apps Script, chọn **Deploy → New deployment**.
-2. Chọn loại **Web app**.
-3. **Execute as:** Me.
-4. **Who has access:** Anyone (website không yêu cầu nhân viên đăng nhập).
-5. Deploy và sao chép URL kết thúc bằng `/exec`.
+**6. Kết nối website.** Trong index.html, tìm:
 
-Đây là backend riêng của chủ sở hữu Google Sheet. Không dùng URL Apps Script của website tham khảo.
-
-## 4. Nối website với backend riêng
-
-Mở `index.html`, tìm dòng:
-
-```js
+~~~javascript
 const API_URL = "";
-```
+~~~
 
-Dán URL Web App vừa triển khai vào giữa hai dấu ngoặc kép:
+Thay bằng URL Web App vừa triển khai:
 
-```js
+~~~javascript
 const API_URL = "https://script.google.com/macros/s/ID_CUA_BAN/exec";
-```
+~~~
 
-Lưu và upload lại `index.html` lên repository. Nếu tạo phiên bản Apps Script mới, cập nhật deployment hiện có hoặc thay URL trong cấu hình tương ứng.
+Lưu, commit và push lên **main của repository hiện tại**. GitHub Pages tiếp tục dùng đường link cũ.
 
-## 5. Kiểm tra
+**7. Kiểm tra trước khi gửi cho nhân viên.** Mở trên hai điện thoại/máy khác nhau: cùng thấy một lịch; nhân viên A không thể sửa/xóa đăng ký của B dù dùng chung máy; nhân viên không thể xét duyệt; trưởng khoa duyệt/từ chối được đơn nhân viên; phép trưởng khoa tự xác nhận; sửa đơn đã duyệt trở về chờ duyệt; PIN sai và quá số lượt bị từ chối; Excel chỉ chứa đơn đã duyệt. Đối chiếu vài dòng trong LichSu.
 
-Chạy kiểm tra tĩnh bằng Node.js:
+## Kiểm thử tại máy
 
-```powershell
-node tests/smoke-test.js
-```
+Cần Node.js. Chạy từ thư mục repository:
 
-Sau khi kết nối Apps Script, kiểm tra thực tế trên hai thiết bị:
-- Cùng nhìn thấy danh sách nhân viên và đăng ký.
-- Một nhân viên không thể đăng ký quá 18 ngày.
-- Không vượt quá 2 người/ngày (có thể chỉnh trong `CaiDat`).
-- Đăng ký trùng ngày bị từ chối.
-- Người đăng ký hủy được đăng ký trên thiết bị của mình.
-- Quản lý có thể vào chế độ quản lý bằng mã riêng và xóa đăng ký.
+~~~powershell
+node tests/backend.test.js
+~~~
 
-Smoke test chỉ kiểm tra source/configuration; không thay thế kiểm thử Web App đã deploy.
+Bộ test dùng Google Sheets giả lập, **không gửi hay sửa dữ liệu thật**. Kiểm thử bằng browser + deployment Apps Script thật vẫn cần thực hiện trước khi sử dụng chính thức.
 
-## Lưu ý dữ liệu và quyền truy cập
+## Quyền riêng tư và giới hạn
 
-- Không có dữ liệu nhân viên hoặc đăng ký nào từ Google Sheet của website cũ được sao chép. Hãy nhập danh sách nhân viên và kiểm tra ngày lễ trong Google Sheet mới.
-- Website không có màn hình đăng nhập; khi Apps Script được chia sẻ công khai để phục vụ đăng ký, tên nhân viên và ngày nghỉ trong danh sách có thể được người truy cập website xem. Chỉ đưa dữ liệu mà đơn vị đồng ý công khai.
-- Không commit mã quản lý, thông tin đăng nhập hoặc dữ liệu nhạy cảm vào GitHub.
-- Source giao diện tham khảo: https://github.com/phamtin96-ctrl/-ng-k-ph-p. Repository tham khảo không hiển thị file license trong danh sách source được kiểm tra; hãy bảo đảm có quyền sử dụng/phân phối lại source trước khi công khai repository phái sinh.
-
+- GitHub Pages và API được cấu hình Anyone **không giới hạn người xem theo nhân viên**. Người có URL có thể xem họ tên, ngày nghỉ, loại phép và nhận xét trong dữ liệu API. **Không ghi thông tin sức khỏe, lý do nhạy cảm hoặc bí mật nội bộ vào ghi chú**; nếu khoa yêu cầu dữ liệu kín, cần triển khai thêm xác thực cả bước xem danh sách và hạn chế quyền truy cập API.
+- Mã PIN được băm kèm salt, có chặn nhiều lần nhập sai; không gửi mã PIN trong URL, không giữ PIN sau thao tác. PIN riêng phải được phát ngoài website và bảo mật.
+- staffId phải ổn định; khi đổi tên nhân viên không được thay đổi staffId của người đó.
+- Phát sinh từ source giao diện tham khảo: https://github.com/phamtin96-ctrl/-ng-k-ph-p. Cần bảo đảm quyền sử dụng/phân phối lại source tham khảo khi công khai.
