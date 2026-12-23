@@ -518,7 +518,7 @@ $("xlBtn").onclick = async () => {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     const d = new Date();
-    a.download = `Dang_ky_phep_${Y()}_${pad(d.getDate())}-${pad(d.getMonth() + 1)}.xlsx`;
+    a.download = `Lich_nghi_phep_da_duyet_${Y()}_${pad(d.getDate())}-${pad(d.getMonth() + 1)}.xlsx`;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     toast("Đã tải file Excel.");
@@ -533,14 +533,19 @@ async function buildWorkbook() {
   S.leaves.filter(l => l.status === "APPROVED").forEach(l =>
     (exportByDate[l.date] ||= []).push(l));
   const wb = new ExcelJS.Workbook();
-  wb.creator = "Đăng ký phép";
+  wb.creator = "Khoa U Gan – Đăng ký phép năm";
   const TNR = "Times New Roman";
   const thin = { style: "thin", color: { argb: "FF000000" } };
   const box = { top: thin, left: thin, bottom: thin, right: thin };
   const utc = k => { const [y, m, d] = parts(k); return new Date(Date.UTC(y, m - 1, d)); };
+  const vnTime = value => {
+    const raw = String(value || "");
+    const match = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}:\d{2}:\d{2})/.exec(raw);
+    return match ? `${match[3]}/${match[2]}/${match[1]} ${match[4]}` : raw;
+  };
 
   /* --- Sheet 1: lịch đăng ký như mẫu --- */
-  const ws = wb.addWorksheet(`Đăng ký phép ${year}`, {
+  const ws = wb.addWorksheet(`Lịch phép đã duyệt ${year}`, {
     views: [{ state: "frozen", ySplit: 2 }],
     pageSetup: { orientation: "landscape", paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: "1:2",
       margins: { left: 0.3, right: 0.3, top: 0.4, bottom: 0.4, header: 0.2, footer: 0.2 } }
@@ -548,7 +553,7 @@ async function buildWorkbook() {
   ws.columns = Array.from({ length: 14 }, () => ({ width: 16 }));
   ws.mergeCells(1, 1, 1, 14);
   const t = ws.getCell(1, 1);
-  t.value = S.settings.title || `ĐĂNG KÝ PHÉP ${year}`;
+  t.value = (S.settings.title || `ĐĂNG KÝ PHÉP ${year}`) + " – ĐÃ DUYỆT";
   t.font = { name: TNR, size: 18, bold: true };
   t.alignment = { horizontal: "center", vertical: "middle" };
   ws.getRow(1).height = 28;
@@ -608,29 +613,40 @@ async function buildWorkbook() {
   const head = (sh, cols) => {
     sh.columns = cols;
     const r = sh.getRow(1);
-    r.eachCell(c => { c.font = { name: TNR, bold: true, color: { argb: "FFFFFFFF" } }; c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF800080" } }; c.alignment = { horizontal: "center", vertical: "middle" }; c.border = box; });
-    r.height = 20;
+    r.eachCell(c => { c.font = { name: TNR, bold: true, color: { argb: "FFFFFFFF" } }; c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF800080" } }; c.alignment = { horizontal: "center", vertical: "middle", wrapText: true }; c.border = box; });
+    r.height = 30;
     sh.views = [{ state: "frozen", ySplit: 1 }];
   };
   const body = (sh) => sh.eachRow((r, i) => { if (i > 1) r.eachCell({ includeEmpty: true }, c => { c.font = { name: TNR, size: 12 }; c.border = box; c.alignment = { vertical: "middle", wrapText: true, horizontal: c.alignment?.horizontal }; }); });
 
-  const ws2 = wb.addWorksheet("Danh sách");
+  const ws2 = wb.addWorksheet("Đơn phép đã duyệt");
   head(ws2, [
-    { header: "STT", key: "stt", width: 6 }, { header: "Ngày", key: "ngay", width: 12 }, { header: "Thứ", key: "thu", width: 11 },
-    { header: "Họ tên", key: "ten", width: 28 }, { header: "Ghi chú", key: "gc", width: 18 }, { header: "Thời gian đăng ký", key: "tg", width: 19 }
+    { header: "Số thứ tự", key: "stt", width: 12 },
+    { header: "Ngày nghỉ phép", key: "ngay", width: 18 },
+    { header: "Thứ", key: "thu", width: 13 },
+    { header: "Họ và tên", key: "ten", width: 28 },
+    { header: "Lý do nghỉ", key: "gc", width: 28 },
+    { header: "Trạng thái", key: "tt", width: 15 },
+    { header: "Ngày đăng ký", key: "tg", width: 22 },
+    { header: "Ngày xét duyệt", key: "duyet", width: 22 },
+    { header: "Ý kiến trưởng khoa", key: "yk", width: 32 }
   ]);
   let i = 0;
-  Object.keys(exportByDate).sort().forEach(k => exportByDate[k].forEach(p => ws2.addRow({ stt: ++i, ngay: utc(k), thu: WD[wdOf(k)], ten: p.name, gc: p.note || "Phép năm", tg: p.createdAt })));
+  Object.keys(exportByDate).sort().forEach(k => exportByDate[k].forEach(p => ws2.addRow({
+    stt: ++i, ngay: utc(k), thu: WD[wdOf(k)], ten: p.name,
+    gc: p.note || "Phép năm", tt: "Đã duyệt",
+    tg: vnTime(p.createdAt), duyet: vnTime(p.decidedAt), yk: p.decisionNote || ""
+  })));
   ws2.getColumn("ngay").numFmt = "dd/mm/yyyy";
   body(ws2);
   ws2.getColumn("stt").alignment = { horizontal: "center" };
   ws2.getColumn("ngay").alignment = { horizontal: "center" };
 
   /* --- Sheet 3: tổng hợp theo người --- */
-  const ws3 = wb.addWorksheet("Tổng hợp");
+  const ws3 = wb.addWorksheet("Tổng hợp phép năm");
   head(ws3, [
-    { header: "STT", key: "stt", width: 6 }, { header: "Họ tên", key: "ten", width: 28 },
-    { header: "Số ngày đã đăng ký", key: "sn", width: 12 }, { header: "Còn lại", key: "cl", width: 9 }, { header: "Các ngày nghỉ", key: "cn", width: 70 }
+    { header: "Số thứ tự", key: "stt", width: 12 }, { header: "Họ và tên", key: "ten", width: 28 },
+    { header: "Số ngày đã duyệt", key: "sn", width: 18 }, { header: "Còn lại (chỉ tính phép đã duyệt)", key: "cl", width: 34 }, { header: "Các ngày nghỉ đã duyệt", key: "cn", width: 70 }
   ]);
   ws3.getRow(1).getCell(3).alignment = { horizontal: "center", vertical: "middle", wrapText: true };
   ws3.getRow(1).height = 32;

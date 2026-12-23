@@ -92,3 +92,27 @@ Test dùng Google Sheets giả lập, không đọc/ghi Sheet thật. Các luồ
 - Google Sheet vẫn để riêng tư; nhân viên chỉ dùng website, không cần quyền vào Sheet.
 - Mã PIN không được lưu trong trình duyệt. Tuy nhiên người dùng phải nhập PIN lại cho từng thao tác thay đổi.
 - Một người quên PIN cần nhờ chủ hệ thống cấp lại an toàn qua Apps Script; không gửi PIN qua nhóm chat chung.
+
+## Trang quản lý tiếng Việt trong Google Sheet
+
+Google Sheet có 5 trang quản lý **đều hiển thị tiếng Việt** và tự động cập nhật khi nhân viên thao tác trên website:
+
+- **Cài đặt:** năm đăng ký, ngày phép tối đa, số người nghỉ/ngày, tiêu đề.
+- **Nhân sự:** mã nhân viên, họ tên, vai trò (Trưởng khoa/Nhân viên), xác minh tài khoản, ngày tạo. Không hiển thị mã băm hay salt PIN.
+- **Ngày lễ:** ngày tháng dd/MM/yyyy, tên ngày nghỉ, trạng thái có/không nhận đăng ký phép.
+- **Đơn nghỉ phép:** mã đơn, ngày nghỉ, tên và mã nhân viên, lý do, trạng thái bằng tiếng Việt, ý kiến trưởng khoa và thời gian.
+- **Lịch sử thay đổi:** thời gian, mã người thao tác, loại thao tác bằng tiếng Việt, mã đơn và nội dung thay đổi.
+
+Các trang quản lý là **bảng theo dõi tự đồng bộ (chỉ xem)**, không phải nơi điền/sửa đơn nghỉ phép. Nhân viên và trưởng khoa thực hiện thao tác thông qua website. Một cảnh báo xuất hiện khi người dùng định chỉnh sửa bảng theo dõi để tránh làm hỏng công thức.
+
+Năm trang kỹ thuật CaiDat, NhanSu, NgayLe, DangKy, LichSu vẫn tồn tại nhưng đã **ẩn khỏi giao diện Sheet**. Apps Script tiếp tục dùng nguyên các tên tab và khóa cột kỹ thuật để không ảnh hưởng API. Ẩn tab không phải biện pháp bảo mật: chỉ chủ sở hữu và người được cấp quyền vào Sheet mới được quản lý các tab này. Không đổi tên cột/tab nguồn, không xóa hoặc ghi đè các công thức của trang quản lý.
+
+## File Excel xuất từ website
+
+Nút **Xuất Excel (đã duyệt)** tải workbook 3 trang đều có tên tiếng Việt:
+
+1. **Lịch phép đã duyệt 2027:** lịch dạng tuần, các ngày và tên người nghỉ đã được duyệt.
+2. **Đơn phép đã duyệt:** cột tiếng Việt gồm ngày nghỉ, họ tên, lý do, trạng thái, ngày đăng ký, ngày xét duyệt và ý kiến trưởng khoa.
+3. **Tổng hợp phép năm:** thống kê số ngày phép đã duyệt và các ngày nghỉ theo từng nhân viên.
+
+Ngày tháng trong Excel hiển thị theo dd/MM/yyyy; thời gian có giờ theo dd/MM/yyyy HH:mm:ss. Số ngày còn lại trong Excel chỉ tính trên **các ngày đã duyệt**, không trừ đơn đang chờ duyệt; website vẫn kiểm tra hạn mức trên cả đơn chờ duyệt và đã duyệt.
