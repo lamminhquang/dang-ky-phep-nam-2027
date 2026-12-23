@@ -19,6 +19,14 @@ Mỗi lần đăng ký/sửa/hủy/duyệt đều phải nhập **PIN cá nhân*
 
 Trạng thái: PENDING (chờ duyệt), APPROVED (đã đồng ý), REJECTED (từ chối), CANCELLED (đã hủy). Đơn chờ duyệt và đã đồng ý đều **giữ chỗ** trong hạn mức 18 ngày/người/năm, tối đa 2 người/ngày (mặc định, sửa được ở CaiDat). Đơn từ chối/hủy **không** chiếm chỗ. File Excel chỉ xuất các đơn **đã đồng ý**.
 
+## Google Sheet đã tạo
+
+- [Mở Google Sheet dữ liệu khoa](https://docs.google.com/spreadsheets/d/1niIdDlIS97uGlaQVguPQBptLkEkKEbqCaGhwPj_4TOI/edit)
+- Đã tạo 5 tab: CaiDat, NhanSu, NgayLe, DangKy, LichSu; cấu hình năm 2027, 18 ngày phép/năm, tối đa 2 người/ngày.
+- Tab NhanSu đang để trống vì chưa có danh sách nhân viên và chưa gán ai là MANAGER. Không có PIN nào được tạo.
+- Sheet chưa được chia sẻ công khai; giữ quyền sở hữu của tài khoản Google đang kết nối.
+- Bước còn lại: mở Extensions → Apps Script từ Sheet này, dán Code.gs, chạy setup(), nhập nhân sự/role, chạy provisionMissingPins(), rồi Deploy Web App. Sau khi có URL /exec mới cấu hình API_URL và triển khai GitHub Pages.
+
 ## Cấu trúc
 
 - index.html: giao diện, lịch, danh sách, hộp nhập PIN và xuất Excel.
