@@ -2,7 +2,7 @@
 
 Website đăng ký phép cho nhân viên và trưởng khoa. **Vẫn dùng repository và đường link GitHub Pages cũ**: https://lamminhquang.github.io/dang-ky-phep-nam-2027/
 
-> **Chưa thể đưa vào sử dụng thật chỉ bằng GitHub Pages.** Mọi người chỉ thấy chung dữ liệu sau khi chủ sở hữu cấu hình và triển khai Google Apps Script, rồi điền URL Web App vào index.html. Khi API_URL trống, website chủ động khóa thao tác đăng ký (không giả vờ lưu dữ liệu trên máy như phiên bản cũ).
+> **Backend Google Apps Script đã được triển khai.** Website đã cấu hình API_URL và API GET đã trả dữ liệu cấu hình thành công. Tuy nhiên, tab NhanSu vẫn chưa có nhân sự và PIN; chưa mở cho đăng ký thật cho đến khi nhập nhân sự, phân quyền và cấp PIN.
 
 ## Phân quyền
 
@@ -19,13 +19,19 @@ Mỗi lần đăng ký/sửa/hủy/duyệt đều phải nhập **PIN cá nhân*
 
 Trạng thái: PENDING (chờ duyệt), APPROVED (đã đồng ý), REJECTED (từ chối), CANCELLED (đã hủy). Đơn chờ duyệt và đã đồng ý đều **giữ chỗ** trong hạn mức 18 ngày/người/năm, tối đa 2 người/ngày (mặc định, sửa được ở CaiDat). Đơn từ chối/hủy **không** chiếm chỗ. File Excel chỉ xuất các đơn **đã đồng ý**.
 
-## Google Sheet đã tạo
+## Google Sheet và Apps Script đã thiết lập
 
-- [Mở Google Sheet dữ liệu khoa](https://docs.google.com/spreadsheets/d/1niIdDlIS97uGlaQVguPQBptLkEkKEbqCaGhwPj_4TOI/edit)
-- Đã tạo 5 tab: CaiDat, NhanSu, NgayLe, DangKy, LichSu; cấu hình năm 2027, 18 ngày phép/năm, tối đa 2 người/ngày.
-- Tab NhanSu đang để trống vì chưa có danh sách nhân viên và chưa gán ai là MANAGER. Không có PIN nào được tạo.
-- Sheet chưa được chia sẻ công khai; giữ quyền sở hữu của tài khoản Google đang kết nối.
-- Bước còn lại: mở Extensions → Apps Script từ Sheet này, dán Code.gs, chạy setup(), nhập nhân sự/role, chạy provisionMissingPins(), rồi Deploy Web App. Sau khi có URL /exec mới cấu hình API_URL và triển khai GitHub Pages.
+- Google Sheet thuộc tài khoản chủ sở hữu lmquang3004@gmail.com: https://docs.google.com/spreadsheets/d/1kMZrEsg3TFWEfzb200JzPjVga8G6NmLYlg-UYhTcRjs/edit
+- Apps Script project gắn với Sheet: https://script.google.com/home/projects/1pZIijX5yagjAIySQnpgXfyYCukBC8aEsx1vM4prxrshJxvPNzq9Gtct_/edit
+- Web App API (Execute as owner, access Anyone): https://script.google.com/macros/s/AKfycbzmmRA_oXYFJgg1hGoZdtDIAsxQgZbrIEJiAuWxi5ThYus8gWtk3JbLNR_jcWHLZ685uw/exec
+- Đã tạo 5 tab: CaiDat, NhanSu, NgayLe, DangKy, LichSu; cấu hình năm 2027, quota 18 ngày/năm, tối đa 2 người/ngày.
+- Đã chạy setup() thành công; dữ liệu nhân sự hiện vẫn trống. Chưa cấp PIN.
+- Sheet đã được bảo vệ khỏi truy cập công khai: quyền owner thuộc lmquang3004@gmail.com, quyền Editor riêng cho trananhkhoa147258369@gmail.com; không còn quyền Anyone with link.
+- Nhân viên chỉ cần website; không cần quyền truy cập trực tiếp Google Sheet.
+
+**Cần làm trước khi phát hành:** nhập tên nhân viên vào NhanSu cột A; đặt MANAGER ở cột C cho trưởng khoa (các dòng còn lại EMPLOYEE); sau đó chạy provisionMissingPins() trong Apps Script và gửi từng PIN riêng cho đúng người.
+
+**Lưu ý riêng tư:** Web App để Anyone nhằm cho website tĩnh gọi API không cần đăng nhập Google. Vì vậy người có API URL có thể xem danh sách nhân viên, ngày nghỉ và ghi chú. Không nhập lý do y tế hoặc thông tin nhạy cảm vào ghi chú. Bản thân Google Sheet vẫn để riêng tư.
 
 ## Cấu trúc
 
